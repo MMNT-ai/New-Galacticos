@@ -1,0 +1,37 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pitch-replay"
+version = "0.1.0"
+description = "Football tracking replay viewer and video exporter"
+requires-python = ">=3.11"
+license = "MIT"
+readme = "README.md"
+authors = [{ name = "Sujar Henry" }]
+dependencies = [
+    "imageio-ffmpeg>=0.8.1",
+    "kloppy>=3.19.1",
+    "numpy>=2",
+    "pandas>=2.2",
+    "pyarrow>=18",
+    "pygame-ce>=2.5.8",
+    "skia-python>=144.1",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+extract = ["torch>=2.6", "rfdetr>=1.4,<2", "opencv-python>=4.10,<5", "scikit-learn>=1.6", "scipy>=1.15", "supervision>=0.19,<0.31"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+addopts = "-m 'not network and not models'"
+markers = ["models: runs downloaded model weights (opt in)", "network: downloads open tracking data (opt in)", "slow: renderer performance check"]
+
+[project.scripts]
+pitch-replay = "pitch_replay.cli:main"
+
+[tool.uv]
+cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.py" }]

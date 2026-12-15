@@ -1,0 +1,92 @@
+{
+  "saved_at_utc": "2026-12-02T16:33:42.386780+00:00",
+  "dataset_rows": 8697,
+  "dev_rows": 7392,
+  "test_rows": 1305,
+  "input_columns": [
+    "position_group",
+    "height_cm",
+    "weight_kg",
+    "bmi_proxy",
+    "shot_on_target_pct",
+    "non_penalty_conversion_pct",
+    "duel_win_pct",
+    "dribble_success_pct",
+    "passing_volume_share_pct",
+    "shooting_volume_share_pct",
+    "dribbling_volume_share_pct",
+    "defensive_volume_share_pct",
+    "playmaking_to_shooting_ratio",
+    "key_pass_per_100_passes",
+    "ball_retention_under_pressure_proxy",
+    "on_ball_involvement_per90",
+    "defensive_duel_intensity_per90",
+    "discipline_cards_weighted_per90",
+    "non_penalty_goals_per90",
+    "goals_assists_per90",
+    "shots_total_per90",
+    "shots_on_per90",
+    "passes_total_per90",
+    "passes_key_per90",
+    "dribbles_attempts_per90",
+    "dribbles_success_per90",
+    "tackles_total_per90",
+    "tackles_interceptions_per90",
+    "tackles_blocks_per90",
+    "duels_total_per90",
+    "duels_won_per90",
+    "fouls_drawn_per90",
+    "fouls_committed_per90",
+    "team_goals_share_pct",
+    "team_assists_share_pct",
+    "team_shots_share_pct",
+    "team_key_passes_share_pct",
+    "team_passes_share_pct",
+    "penalty_scored_per90",
+    "cards_yellow_per90",
+    "team_goal_contributions_share_pct"
+  ],
+  "classes": [
+    "Advanced_Playmaker_10",
+    "Attacking_Fullback_Wingback",
+    "Ball_Playing_Defender",
+    "Ball_Winning_Destroyer",
+    "Box_To_Box_Midfielder",
+    "Deep_Lying_Forward",
+    "Deep_Lying_Playmaker_Regista",
+    "Poacher_Finisher",
+    "Stopper_Defender",
+    "Target_Man",
+    "Wide_Forward_Dribbler"
+  ],
+  "ensemble_weights": {
+    "TabICLv2 (Pretrained Transformer, CUDA)": 0.7388330411173948,
+    "PLRMultiTaskRoleNet (PyTorch DL)": 0.1334778592310603,
+    "CatBoost": 6.407634839389331e-18,
+    "LightGBM": 0.0088319787047493,
+    "XGBoost": 0.11885712094679568
+  },
+  "holdout_metrics": {
+    "top1_acc": 0.8636015325670499,
+    "top1_acc_ci95": [
+      0.8467432950191571,
+      0.8816283524904215
+    ],
+    "macro_f1": 0.8436515798265273,
+    "macro_f1_ci95": [
+      0.8221592734157235,
+      0.8644065138964679
+    ],
+    "secondary_match": 0.7256704980842912,
+    "secondary_match_ci95": [
+      0.7038122605363984,
+      0.7490613026819923
+    ],
+    "log_loss": 0.325384450548175,
+    "log_loss_ci95": [
+      0.294482690789701,
+      0.3586544373496723
+    ]
+  },
+  "unseen_league_group_cv_acc": 0.8492965367965368
+}

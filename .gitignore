@@ -1,0 +1,21 @@
+﻿.env
+.env.*
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.ipynb_checkpoints/
+catboost_info/
+*.rar
+*.zip
+*.mp4
+*.joblib
+*.pkl
+*.pt
+*.pth
+*.onnx
+data/
+ML Project/Data/
+CIFAR10_NN_vs_CNN_Comparison.ipynb
+ML.ipynb
+ml_cv_dl_skill_pack/
