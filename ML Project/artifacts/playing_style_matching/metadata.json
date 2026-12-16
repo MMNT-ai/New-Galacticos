@@ -1,63 +1,14 @@
 {
-  "saved_at_utc": "2026-12-02T16:46:27.950629+00:00",
-  "catalog_players": 8697,
+  "saved_at_utc": "2026-12-15T22:05:44.375662+00:00",
+  "catalog_players": 7033,
   "style_feature_count": 40,
   "tactical_embedding_dim": 43,
   "pure_deep_embedding_dim": 32,
-  "out_of_sample_benchmark": [
-    {
-      "Representation": "1. StandardScaler (Old Pure Stats)",
-      "Dims": 40,
-      "Top-5 Same-Pos": 0.6937,
-      "Top-5 Same-Role": 0.4896,
-      "Top-5 Role-Overlap": 0.6453,
-      "Stat MAE (Lower=Closer)": 0.453,
-      "Cosine Silhouette (k=11)": 0.0901
-    },
-    {
-      "Representation": "2. Position-Weighted StandardScaler (Old)",
-      "Dims": 43,
-      "Top-5 Same-Pos": 0.9712,
-      "Top-5 Same-Role": 0.683,
-      "Top-5 Role-Overlap": 0.8952,
-      "Stat MAE (Lower=Closer)": 0.4472,
-      "Cosine Silhouette (k=11)": 0.1396
-    },
-    {
-      "Representation": "3. Whitened PCA (14D, Pure Stats)",
-      "Dims": 14,
-      "Top-5 Same-Pos": 0.6339,
-      "Top-5 Same-Role": 0.4058,
-      "Top-5 Role-Overlap": 0.5531,
-      "Stat MAE (Lower=Closer)": 0.5218,
-      "Cosine Silhouette (k=11)": 0.2005
-    },
-    {
-      "Representation": "4. Deep Unsupervised Autoencoder (32D)",
-      "Dims": 32,
-      "Top-5 Same-Pos": 0.6621,
-      "Top-5 Same-Role": 0.4422,
-      "Top-5 Role-Overlap": 0.5959,
-      "Stat MAE (Lower=Closer)": 0.4511,
-      "Cosine Silhouette (k=11)": 0.2032
-    },
-    {
-      "Representation": "5. Deep Metric Net (SupCon+DAE, 32D)",
-      "Dims": 32,
-      "Top-5 Same-Pos": 1.0,
-      "Top-5 Same-Role": 0.8123,
-      "Top-5 Role-Overlap": 0.9684,
-      "Stat MAE (Lower=Closer)": 0.4763,
-      "Cosine Silhouette (k=11)": 0.5733
-    },
-    {
-      "Representation": "6. Hybrid Deep Metric + Role Posteriors",
-      "Dims": 43,
-      "Top-5 Same-Pos": 1.0,
-      "Top-5 Same-Role": 0.8215,
-      "Top-5 Role-Overlap": 0.9723,
-      "Stat MAE (Lower=Closer)": 0.4887,
-      "Cosine Silhouette (k=11)": 0.6687
-    }
-  ]
+  "oos_benchmark": {
+    "same_pos_at_5": 1.0,
+    "same_role_at_5": 0.8195,
+    "role_overlap_at_5": 0.9725,
+    "silhouette_cosine": 0.5154
+  },
+  "training_seconds": 225.63
 }

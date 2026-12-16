@@ -1,0 +1,324 @@
+@import "tailwindcss";
+
+:root {
+  --bg: #070a12;
+  --bg-2: #0a0f1c;
+  --panel: #0d1424;
+  --panel-2: #111a2c;
+  --ink: #eef2fa;
+  --muted: #8d97ad;
+  --faint: #5d6779;
+  --line: rgba(255, 255, 255, 0.08);
+  --line-2: rgba(255, 255, 255, 0.14);
+  --lime: #c8ff4d;
+  --lime-2: #a6e800;
+  --violet: #8b7bff;
+  --cyan: #3fd8ff;
+  --pink: #ff6b93;
+  --r-xl: 24px;
+  --r-lg: 20px;
+  --r-md: 14px;
+  --r-sm: 10px;
+  --pad: clamp(18px, 2.6vw, 28px);
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+html[data-theme="light"] {
+  --bg: #f5f7fb;
+  --bg-2: #eef2f8;
+  --panel: #ffffff;
+  --panel-2: #f8fafc;
+  --ink: #10172a;
+  --muted: #5b6579;
+  --faint: #6c778b;
+  --line: #e3e8f1;
+  --line-2: #cfd7e5;
+  --lime: #5f9c00;
+  --lime-2: #4d8000;
+  --violet: #6b5ce0;
+  --cyan: #0e8fb0;
+  --pink: #d93a6b;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  padding: 0;
+  min-height: 100%;
+  background: var(--bg);
+  color: var(--ink);
+  font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  font-size: 15px;
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  overflow-x: hidden;
+}
+
+h1,
+h2,
+h3,
+h4,
+.font-display {
+  font-family: "Space Grotesk", "Inter", system-ui, sans-serif;
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Ambient Background & Orbs matching nextgen-twin-source */
+.ng-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  pointer-events: none;
+  overflow: hidden;
+  background:
+    radial-gradient(900px 520px at 78% -8%, rgba(139, 123, 255, 0.11), transparent 62%),
+    radial-gradient(760px 480px at 6% 104%, rgba(63, 216, 255, 0.08), transparent 60%),
+    linear-gradient(180deg, #070a12, #080c16 45%, #070a12);
+}
+
+html[data-theme="light"] .ng-bg {
+  background:
+    radial-gradient(900px 520px at 78% -8%, rgba(107, 92, 224, 0.09), transparent 62%),
+    radial-gradient(760px 480px at 6% 104%, rgba(95, 156, 0, 0.08), transparent 60%),
+    linear-gradient(180deg, #f5f7fb, #eef2f8 45%, #f5f7fb);
+}
+
+.ng-orb {
+  position: absolute;
+  border-radius: 999px;
+  filter: blur(120px);
+  opacity: 0.28;
+}
+
+html[data-theme="light"] .ng-orb {
+  opacity: 0.14;
+}
+
+.ng-orb-a {
+  width: 46vw;
+  height: 46vw;
+  left: -14vw;
+  top: -16vw;
+  background: radial-gradient(circle, #2a2170, transparent 70%);
+  animation: ng-float1 26s ease-in-out infinite;
+}
+
+.ng-orb-b {
+  width: 40vw;
+  height: 40vw;
+  right: -12vw;
+  top: 8vh;
+  background: radial-gradient(circle, #0c4b52, transparent 70%);
+  animation: ng-float2 32s ease-in-out infinite;
+}
+
+.ng-orb-c {
+  width: 34vw;
+  height: 34vw;
+  left: 32vw;
+  bottom: -20vw;
+  background: radial-gradient(circle, #263f09, transparent 70%);
+  animation: ng-float3 38s ease-in-out infinite;
+}
+
+.ng-grid-lines {
+  position: absolute;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, var(--line) 1px, transparent 1px),
+    linear-gradient(to bottom, var(--line) 1px, transparent 1px);
+  background-size: 80px 80px;
+  mask-image: radial-gradient(circle at 50% 22%, #000 12%, transparent 72%);
+  opacity: 0.55;
+}
+
+@keyframes ng-float1 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(4vw, 3vh); }
+}
+@keyframes ng-float2 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(-4vw, 4vh); }
+}
+@keyframes ng-float3 {
+  0%, 100% { transform: translate(0, 0); }
+  50% { transform: translate(3vw, -4vh); }
+}
+@keyframes ng-rise {
+  from { opacity: 0; transform: translateY(22px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes ng-pop {
+  from { transform: translateY(16px); opacity: 0; }
+  to { transform: none; opacity: 1; }
+}
+@keyframes ng-pulse {
+  70% { box-shadow: 0 0 0 8px rgba(200, 255, 77, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(200, 255, 77, 0); }
+}
+@keyframes ng-shift {
+  0%, 100% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+}
+
+.ng-rise {
+  animation: ng-rise 0.38s var(--ease) both;
+}
+
+.ng-pop {
+  animation: ng-pop 0.22s var(--ease) both;
+}
+
+.ng-pulse {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lime);
+  box-shadow: 0 0 0 0 rgba(200, 255, 77, 0.7);
+  animation: ng-pulse 2.4s infinite;
+}
+
+.ng-grad {
+  background: linear-gradient(96deg, var(--lime) 0%, #9cf5cf 46%, var(--cyan) 78%, var(--violet) 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  background-size: 180% 100%;
+  animation: ng-shift 11s ease-in-out infinite;
+}
+
+html[data-theme="light"] .ng-grad {
+  background: linear-gradient(96deg, #4d8000 0%, #0e8fb0 54%, #6b5ce0 100%);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+.ng-panel {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.025) 0%, rgba(255, 255, 255, 0) 100%), var(--panel);
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-xl);
+  box-shadow: 0 20px 50px -28px rgba(0, 0, 0, 0.72), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}
+
+html[data-theme="light"] .ng-panel {
+  background: var(--panel);
+  border-color: var(--line);
+  box-shadow: 0 14px 36px -22px rgba(15, 23, 42, 0.16), 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+
+.ng-panel-sm {
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+html[data-theme="light"] .ng-panel-sm {
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.03);
+}
+
+.ng-card-hover {
+  transition: border-color 0.22s var(--ease), background 0.22s var(--ease), transform 0.22s var(--ease), box-shadow 0.22s var(--ease);
+}
+
+.ng-card-hover:hover {
+  border-color: rgba(200, 255, 77, 0.45);
+  transform: translateY(-2px);
+  box-shadow: 0 16px 34px -20px rgba(200, 255, 77, 0.28);
+}
+
+html[data-theme="light"] .ng-card-hover:hover {
+  border-color: rgba(95, 156, 0, 0.48);
+  box-shadow: 0 14px 28px -18px rgba(95, 156, 0, 0.22);
+}
+
+/* Subtle custom scrollbars */
+::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: var(--line-2);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
+}
+
+.ng-cta {
+  background: linear-gradient(120deg, #dcff7a, #aef000 62%, #8ce9c4);
+  color: #080b12;
+  font-weight: 700;
+  box-shadow: 0 16px 40px -18px rgba(200, 255, 77, 0.9), inset 0 1px 0 rgba(255, 255, 255, 0.55);
+  transition: transform 0.25s var(--ease), box-shadow 0.25s var(--ease);
+}
+
+.ng-cta:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 22px 52px -16px rgba(200, 255, 77, 1), inset 0 1px 0 rgba(255, 255, 255, 0.65);
+}
+
+html[data-theme="light"] .ng-cta {
+  background: linear-gradient(120deg, #65a30d, #4d8000);
+  color: #ffffff;
+  box-shadow: 0 14px 32px -14px rgba(95, 156, 0, 0.6);
+}
+
+.ng-bar-fill {
+  transition: width 0.4s var(--ease);
+}
+
+.ng-shimmer {
+  background: linear-gradient(90deg, var(--panel-2) 0%, var(--line-2) 50%, var(--panel-2) 100%);
+  background-size: 200% 100%;
+  animation: ng-shift 1.4s ease-in-out infinite;
+}
+
+/* A4 2-Page Print Stylesheet matching Section 7 */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm 12mm;
+  }
+  .no-print,
+  .ng-bg {
+    display: none !important;
+  }
+  html,
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 10.5pt !important;
+  }
+  .ng-panel,
+  .ng-panel-sm {
+    background: #ffffff !important;
+    border-color: #d6dde8 !important;
+    color: #0f172a !important;
+    break-inside: avoid;
+  }
+  .print-only-footer {
+    display: flex !important;
+    justify-content: space-between;
+    margin-top: 14px;
+    padding-top: 8px;
+    border-top: 1px solid #cbd5e1;
+    font-size: 9pt;
+    color: #475569;
+  }
+}
+
+.print-only-footer {
+  display: none;
+}

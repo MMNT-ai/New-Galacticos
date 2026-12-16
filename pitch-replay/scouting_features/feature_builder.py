@@ -69,7 +69,11 @@ def build_player_feature_vector(
         shooting_volume_share_pct=_safe_bounded_pct(events.shots_total, total_actions),
         dribbling_volume_share_pct=_safe_bounded_pct(events.dribbles_attempts, total_actions),
         defensive_volume_share_pct=_safe_bounded_pct(defensive_sum, total_actions),
-        playmaking_to_shooting_ratio=round(events.passes_key / (events.shots_total + 1.0), 6),
+        playmaking_to_shooting_ratio=(
+            round(events.passes_key / (events.shots_total + events.passes_key), 6)
+            if (events.shots_total + events.passes_key) > 0
+            else 0.0
+        ),
         key_pass_per_100_passes=_safe_bounded_pct(events.passes_key, events.passes_total),
         ball_retention_under_pressure_proxy=_safe_bounded_pct(
             events.dribbles_success + events.fouls_drawn,

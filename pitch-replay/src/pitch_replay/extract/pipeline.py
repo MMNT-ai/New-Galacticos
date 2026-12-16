@@ -199,7 +199,11 @@ def run_extract(
                 if s.usable
                 for f in range(s.start_frame, s.end_frame + 1)
             )
-            result = detector.detect(frames)
+            try:
+                result = detector.detect(frames)
+            finally:
+                if hasattr(detector, "release"):
+                    detector.release()
             _atomic_parquet(result, det_path)
             return result
 

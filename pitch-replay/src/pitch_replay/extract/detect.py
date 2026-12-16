@@ -26,7 +26,7 @@ class RFDetrDetector:
         ball_conf: float = 0.15,
         weights: Path | None = None,
         class_map: dict[int, str] | None = None,
-        batch: int = 4,
+        batch: int = 1,
     ):
         if size not in ("nano", "small", "medium", "large"):
             raise ValueError("Apache sizes: nano, small, medium, large")
@@ -91,6 +91,19 @@ class RFDetrDetector:
         if pending:
             flush()
         return pd.DataFrame(rows, columns=DET_COLUMNS)
+
+    def release(self) -> None:
+        """Release detector weights from GPU VRAM cleanly between long jobs."""
+        self._model = None
+        try:
+            import gc
+            import torch
+
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+        except Exception:
+            pass
 
 
 class UltralyticsDetector:

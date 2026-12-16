@@ -1,0 +1,35 @@
+# New Galacticos — Unified Python Dependencies (Python 3.12 recommended)
+# Install PyTorch with CUDA first for NVIDIA GPUs:
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
+
+# FastAPI Backend & Testing
+fastapi>=0.115.0
+uvicorn[standard]>=0.32.0
+python-multipart>=0.0.12
+pydantic>=2.9.0
+httpx>=0.27.0
+pytest>=8.3.0
+
+# Core Data & ML/DL Stack
+numpy>=2.0.0
+pandas>=2.2.0
+pyarrow>=18.0.0
+scipy>=1.15.0
+scikit-learn>=1.6.0
+joblib>=1.4.0
+catboost>=1.2.7
+lightgbm>=4.5.0
+xgboost>=2.1.0
+
+# Computer Vision & Pitch-Replay Pipeline
+opencv-python>=4.10.0,<5.0.0
+supervision>=0.19.0,<0.31.0
+rfdetr>=1.4.0,<2.0.0
+ultralytics>=8.3.0
+transformers>=5.0.0
+imageio-ffmpeg>=0.5.1
+Pillow>=10.4.0
+
+# Pluggable AI Hub (Unified LiteLLM Router + Gemini SDK)
+litellm>=1.60.0
+google-genai>=1.0.0

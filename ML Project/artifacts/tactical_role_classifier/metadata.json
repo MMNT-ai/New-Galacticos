@@ -1,8 +1,8 @@
 {
-  "saved_at_utc": "2026-12-02T16:33:42.386780+00:00",
-  "dataset_rows": 8697,
-  "dev_rows": 7392,
-  "test_rows": 1305,
+  "saved_at_utc": "2026-12-15T22:01:57.278207+00:00",
+  "dataset_rows": 7033,
+  "dev_rows": 5978,
+  "test_rows": 1055,
   "input_columns": [
     "position_group",
     "height_cm",
@@ -60,33 +60,29 @@
     "Wide_Forward_Dribbler"
   ],
   "ensemble_weights": {
-    "TabICLv2 (Pretrained Transformer, CUDA)": 0.7388330411173948,
-    "PLRMultiTaskRoleNet (PyTorch DL)": 0.1334778592310603,
-    "CatBoost": 6.407634839389331e-18,
-    "LightGBM": 0.0088319787047493,
-    "XGBoost": 0.11885712094679568
+    "PLRMultiTaskRoleNet": 0.2380912388698711,
+    "CatBoost": 0.42324054973019043,
+    "LightGBM": 0.007559935296358793,
+    "XGBoost": 0.3311082761035797
   },
   "holdout_metrics": {
-    "top1_acc": 0.8636015325670499,
+    "top1_acc": 0.8512,
     "top1_acc_ci95": [
-      0.8467432950191571,
-      0.8816283524904215
+      0.8313,
+      0.8711
     ],
-    "macro_f1": 0.8436515798265273,
+    "top2_acc": 0.9858,
+    "macro_f1": 0.8274,
     "macro_f1_ci95": [
-      0.8221592734157235,
-      0.8644065138964679
+      0.8,
+      0.8532
     ],
-    "secondary_match": 0.7256704980842912,
+    "secondary_match": 0.7014,
     "secondary_match_ci95": [
-      0.7038122605363984,
-      0.7490613026819923
+      0.672,
+      0.728
     ],
-    "log_loss": 0.325384450548175,
-    "log_loss_ci95": [
-      0.294482690789701,
-      0.3586544373496723
-    ]
+    "log_loss": 0.3474
   },
-  "unseen_league_group_cv_acc": 0.8492965367965368
+  "training_seconds": 816.8
 }

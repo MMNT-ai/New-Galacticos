@@ -1,21 +1,41 @@
-﻿.env
+# Environments & Secrets (NEVER commit live API keys)
+.env
 .env.*
-.venv/
-venv/
+!.env.example
+frontend/.env.local
+frontend/.env.*.local
+
+# Python caches & virtual environments
 __pycache__/
 *.py[cod]
-.ipynb_checkpoints/
-catboost_info/
-*.rar
-*.zip
-*.mp4
-*.joblib
-*.pkl
-*.pt
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+
+# Node.js & Next.js build artifacts
+node_modules/
+frontend/node_modules/
+frontend/.next/
+frontend/out/
+frontend/tsconfig.tsbuildinfo
+npm-debug.log*
+
+# Runtime CV Job Outputs & Large Pretrained Weights (>100 MB GitHub limit)
+backend/data/jobs/
+backend/data/models/*.pt
+backend/data/models/*.onnx
+data/models/
+*.safetensors
+*.ckpt
 *.pth
-*.onnx
-data/
-ML Project/Data/
-CIFAR10_NN_vs_CNN_Comparison.ipynb
-ML.ipynb
-ml_cv_dl_skill_pack/
+*.zip
+
+# OS & Shortcut artifacts
+.DS_Store
+Thumbs.db
+*.lnk
+*.log
