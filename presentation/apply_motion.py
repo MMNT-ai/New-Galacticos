@@ -15,7 +15,7 @@ from pathlib import Path
 from PIL import Image
 import win32com.client
 
-BASE = Path(r"W:\Football Project\New Galacticos\presentation")
+BASE = Path(__file__).resolve().parent
 STATIC_PPTX = BASE / "working" / "deck-static.pptx"
 FINAL_DIR = BASE / "final"
 FINAL_PPTX = FINAL_DIR / "New_Galacticos_DEPI_Story.pptx"

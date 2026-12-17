@@ -1,0 +1,70 @@
+name: CI — Quality, Typecheck & Repo Hygiene
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  python-and-repo-hygiene:
+    name: Python Syntax, Portability & Markdown Link Audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Compile-check all Python files
+        run: |
+          python - <<'EOF'
+          import py_compile
+          from pathlib import Path
+          root = Path(".")
+          files = [
+              p for p in root.rglob("*.py")
+              if not any(x in p.parts for x in ("node_modules", ".next", ".git", "__pycache__", ".venv"))
+          ]
+          for f in files:
+              py_compile.compile(str(f), doraise=True)
+          print(f"Compiled {len(files)} Python files cleanly.")
+          EOF
+
+      - name: Verify all relative links in README.md resolve
+        run: |
+          python - <<'EOF'
+          import re, urllib.parse
+          from pathlib import Path
+          root = Path(".")
+          txt = (root / "README.md").read_text(encoding="utf-8")
+          broken = [
+              m for m in re.findall(r"\]\(([^)]+)\)", txt)
+              if not m.startswith(("http://", "https://", "#", "mailto:"))
+              and not (root / urllib.parse.unquote(m.split("#")[0])).exists()
+          ]
+          assert not broken, f"Broken README links: {broken}"
+          print("All README relative links verified.")
+          EOF
+
+  frontend-typecheck:
+    name: Frontend TypeScript Check (Next.js 15)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run strict TypeScript check
+        run: npx tsc --noEmit

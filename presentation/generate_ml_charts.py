@@ -3,15 +3,17 @@ from __future__ import annotations
 
 from pathlib import Path
 import sys
-sys.path.insert(0, r"W:\Football Project\New Galacticos\ML Project")
+BASE = Path(__file__).resolve().parent
+ROOT = BASE.parent
+sys.path.insert(0, str(ROOT / "ML Project"))
 import joblib
 import numpy as np
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-ASSETS = Path(r"W:\Football Project\New Galacticos\presentation\assets")
-ART = Path(r"W:\Football Project\New Galacticos\ML Project\artifacts")
+ASSETS = BASE / "assets"
+ART = ROOT / "ML Project" / "artifacts"
 ASSETS.mkdir(parents=True, exist_ok=True)
 
 INK = "#10172A"

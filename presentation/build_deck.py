@@ -12,7 +12,7 @@ from pptx.enum.shapes import MSO_SHAPE
 from pptx.enum.text import PP_ALIGN, MSO_ANCHOR
 from pptx.util import Inches, Pt
 
-BASE = Path(r"W:\Football Project\New Galacticos\presentation")
+BASE = Path(__file__).resolve().parent
 ASSETS = BASE / "assets"
 WORKING_DIR = BASE / "working"
 FINAL_DIR = BASE / "final"

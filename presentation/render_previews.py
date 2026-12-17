@@ -4,8 +4,9 @@ from __future__ import annotations
 from pathlib import Path
 import win32com.client
 
-PPTX = Path(r"W:\Football Project\New Galacticos\presentation\New_Galacticos_DEPI_Story.pptx")
-OUT_DIR = Path(r"W:\Football Project\New Galacticos\presentation\previews")
+BASE = Path(__file__).resolve().parent
+PPTX = BASE / "New_Galacticos_DEPI_Story.pptx"
+OUT_DIR = BASE / "previews"
 OUT_DIR.mkdir(parents=True, exist_ok=True)
 
 
