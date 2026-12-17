@@ -26,8 +26,8 @@ We also chose to document our own mistakes honestly. Part 11 records six real de
 
 **Khaled Rabbah** and **Mohamed Mostafa** are two software, machine learning, and computer vision engineers who designed, built, debugged, and documented the New Galacticos platform end to end.
 
-- **Khaled Rabbah** — Software Architecture, Full-Stack Engineering, Conversational AI & Systems Integration. Focused on platform architecture, Next.js 15 / FastAPI contracts, bilingual RAG and allowlisted tool-calling agency, hardware-aware CV execution and ReID pipeline hardening, automated verification, and technical documentation systems.
-- **Mohamed Mostafa** — Machine Learning, Deep Learning & Sports Computer Vision Engineering. Focused on multi-league data curation, the 41-feature MNAR preprocessing contract, Models 1–3 neural and gradient-boosted ensembles (PLR networks, 43-D hybrid metric embeddings, zero-shot U23 breakout detection), pitch-replay video analytics, and empirical validation.
+- **Khaled Rabbah** — AI, Machine Learning, Computer Vision & Full-Stack Systems Engineering. Worked across machine learning, deep learning, computer vision, and full-stack systems integration — leading platform architecture (Next.js 15 / FastAPI), bilingual TF-IDF RAG and allowlisted 7-tool agency, LiteLLM multi-provider routing, hardware-aware CV runtime optimizations (5s SigLIP ReID, bidirectional homography stabilization, Windows NTFS concurrency), automated regression testing, and this technical monograph.
+- **Mohamed Mostafa** — Machine Learning, Deep Learning, Computer Vision & Football Domain Architecture. Led football tactical modeling and pitch-network domain design alongside core ML/DL and CV development — designing the 36-league data curation pipeline, the 41-feature MNAR contract, Models 1–3 (PLR role classification, 43-D style-matching metric space, and zero-shot U23 breakout detection), and the core pitch-replay video analytics framework.
 
 ---
 
