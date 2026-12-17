@@ -290,3 +290,129 @@ def fetch_espn_player_stats(player_name: str, club_hint: Optional[str] = None) -
     except Exception as exc:
         logger.debug("ESPN Soccer lookup failed for %s: %s", player_name, exc)
         return None
+
+
+def _parse_eur_value_str(raw: str) -> Optional[float]:
+    """Parse '€80.00m', '€850k', '€1.2bn' into raw EUR float."""
+    m = re.search(r"€\s*(\d+(?:[.,]\d+)?)\s*(bn|m|k|million|thousand)?", raw, flags=re.I)
+    if not m:
+        return None
+    num = float(m.group(1).replace(",", "."))
+    unit = (m.group(2) or "").lower()
+    if unit == "bn":
+        return round(num * 1_000_000_000.0, 2)
+    if unit in ("m", "million"):
+        return round(num * 1_000_000.0, 2)
+    if unit in ("k", "thousand"):
+        return round(num * 1_000.0, 2)
+    return None
+
+
+def fetch_live_market_value_and_bio(
+    player_name: str,
+    club_hint: Optional[str] = None,
+) -> dict[str, Any]:
+    """Fetch live current market value (€) via DuckDuckGo/Transfermarkt snippets + Wikipedia current bio.
+
+    Zero-CAPTCHA, short timeouts (<= 6s each), strict zero-fabrication: returns None if unverified.
+    """
+    import html as _html
+
+    q_clean = (player_name or "").strip()
+    out: dict[str, Any] = {
+        "market_value_eur": None,
+        "market_value_display": None,
+        "market_value_source": None,
+        "wiki_title": None,
+        "wiki_summary": None,
+        "wiki_url": None,
+        "sources": [],
+    }
+    if not q_clean:
+        return out
+
+    # 1. Wikipedia lead extract (current club, nationality, position, recent transfers)
+    try:
+        wp_search = _http_json(
+            "https://en.wikipedia.org/w/api.php?"
+            + urllib.parse.urlencode(
+                {
+                    "action": "query",
+                    "list": "search",
+                    "srsearch": f"{q_clean} {club_hint or ''} footballer".strip(),
+                    "srlimit": 2,
+                    "format": "json",
+                }
+            ),
+            timeout=6,
+        )
+        hits = (wp_search.get("query") or {}).get("search") or []
+        if hits:
+            title = str(hits[0].get("title") or "").strip()
+            if title:
+                sum_url = f"https://en.wikipedia.org/api/rest_v1/page/summary/{urllib.parse.quote(title.replace(' ', '_'))}"
+                sdata = _http_json(sum_url, timeout=6)
+                extract = str(sdata.get("extract") or "").strip()
+                wurl = f"https://en.wikipedia.org/wiki/{urllib.parse.quote(title.replace(' ', '_'))}"
+                out["wiki_title"] = title
+                out["wiki_summary"] = extract[:520] if extract else None
+                out["wiki_url"] = wurl
+                out["sources"].append({"title": f"{title} — Wikipedia", "url": wurl, "publisher": "en.wikipedia.org"})
+    except Exception as exc:
+        logger.debug("Wikipedia live bio lookup failed for %s: %s", q_clean, exc)
+
+    # 2. DuckDuckGo HTML snippet for Transfermarkt current market value
+    try:
+        ddg_q = f"{q_clean} {club_hint or ''} transfermarkt market value".strip()
+        ddg_url = "https://html.duckduckgo.com/html/?" + urllib.parse.urlencode({"q": ddg_q})
+        req = urllib.request.Request(ddg_url, headers=_HEADERS)
+        with urllib.request.urlopen(req, timeout=6) as resp:
+            page = resp.read().decode("utf-8", errors="replace")
+
+        links = re.findall(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>(.*?)</a>', page, flags=re.S | re.I)
+        bodies = re.findall(
+            r'<a[^>]+class="result__snippet"[^>]*>(.*?)</a>|<div[^>]+class="result__snippet"[^>]*>(.*?)</div>',
+            page,
+            flags=re.S | re.I,
+        )
+        tm_candidates: list[tuple[int, float, str, str]] = []
+        for idx, (href, raw_title) in enumerate(links[:6]):
+            clean_href = _html.unescape(href)
+            if "uddg=" in clean_href:
+                pq = urllib.parse.parse_qs(urllib.parse.urlparse(clean_href).query)
+                if pq.get("uddg"):
+                    clean_href = urllib.parse.unquote(pq["uddg"][0])
+            snip_raw = (bodies[idx][0] or bodies[idx][1] or "") if idx < len(bodies) else ""
+            snip_txt = _html.unescape(re.sub(r"<[^>]+>", " ", snip_raw)).strip()
+            title_txt = _html.unescape(re.sub(r"<[^>]+>", " ", raw_title)).strip()
+            combined = f"{title_txt} {snip_txt}"
+            is_tm = "transfermarkt" in clean_href.lower() or "transfermarkt" in title_txt.lower()
+            # Prefer explicit market value phrase first, else any €Xm/€Xk hit on a Transfermarkt result
+            m_mv = re.search(
+                r"(?:market\s+value[^€]{0,40}|current\s+market\s+value[^€]{0,40}|worth[^€]{0,20})(€\s*\d+(?:[.,]\d+)?\s*(?:bn|m|k|million|thousand))",
+                combined,
+                flags=re.I,
+            )
+            val_str = m_mv.group(1) if m_mv else None
+            if not val_str:
+                m_any = re.search(r"(€\s*\d+(?:[.,]\d+)?\s*(?:bn|m|k|million|thousand))", combined, flags=re.I)
+                if m_any and (is_tm or "market value" in combined.lower() or "fotmob" in clean_href.lower() or "sofascore" in clean_href.lower()):
+                    val_str = m_any.group(1)
+            if val_str:
+                eur = _parse_eur_value_str(val_str)
+                if eur is not None and 25_000.0 <= eur <= 350_000_000.0:
+                    prio = 3 if (is_tm and m_mv) else (2 if is_tm else 1)
+                    tm_candidates.append((prio, eur, val_str.strip(), clean_href))
+
+        if tm_candidates:
+            tm_candidates.sort(key=lambda x: x[0], reverse=True)
+            _, best_eur, best_str, best_url = tm_candidates[0]
+            out["market_value_eur"] = best_eur
+            out["market_value_display"] = f"€{best_eur / 1_000_000.0:.2f}M" if best_eur >= 1_000_000 else f"€{best_eur / 1_000.0:.0f}K"
+            out["market_value_source"] = best_url
+            domain = urllib.parse.urlparse(best_url).netloc or "web"
+            out["sources"].append({"title": f"{q_clean} — Market Value ({domain})", "url": best_url, "publisher": domain})
+    except Exception as exc:
+        logger.debug("DuckDuckGo market value lookup failed for %s: %s", q_clean, exc)
+
+    return out

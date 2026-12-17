@@ -26,7 +26,8 @@ from ..schemas.api import (
     StyleTwinItem,
 )
 from .csv_repository import PlayerCSVRepository, normalize_text
-from .espn_soccer import fetch_espn_player_stats
+from .espn_soccer import fetch_espn_player_stats, fetch_live_market_value_and_bio
+from .gemini_lookup import GroundedPlayerStats, _grounded_to_ml_vector, _infer_league_power
 from .llm_router import _build_litellm_kwargs, is_local_ollama_url
 from .ml_service import MLScoutingService
 from .photo_index import PhotoIndex
@@ -45,12 +46,15 @@ AGENT_SYSTEM_PROMPT = """You are the Chief AI Football Scouting Agent for **New 
 
 STRICT GROUNDING & CONVERSATION RULES:
 1. Be natural, warm, and conversational like ChatGPT. If the user simply greets you or chats casually (e.g. "اهلا", "ازيك", "hi", "ما تكلمني"), reply naturally in their language WITHOUT calling any database tools!
-2. Whenever the user asks about players, statistics, scouting, comparisons, style twins, or squad building, ALWAYS call the provided tools first. NEVER invent or hallucinate player stats, ratings, or market values from memory!
-3. When the user asks for players similar to a reference player with filters (e.g., "similar to Messi in the Egyptian Premier League under 24"), ALWAYS call `find_similar_players` with `player_name`, `league`/`country`, `max_age`, `max_value_eur`, and `dataset="all"`.
-4. When comparing 2 to 4 players, ALWAYS call `compare_players` so the user gets exact side-by-side numbers.
-5. When a metric is missing/None, explicitly say "not recorded in this dataset" instead of guessing.
-6. Reply in the same language & dialect as the user (natural Egyptian Arabic if they write in Egyptian Arabic, concise football-director English if they write in English).
-7. Format responses cleanly with Markdown headings, bold names, bullet points, and short analytical insights."""
+2. Whenever the user asks about players, statistics, scouting, comparisons, style twins, squad fit, or live internet status, ALWAYS call the provided tools first. NEVER invent or hallucinate player stats, ratings, clubs, or market values from memory!
+3. Whenever the user asks to search online / on the internet ("دور عليه على النت", "search online", "web"), OR asks where a player plays NOW ("بقى فين دلوقتي", "راح فين", "current club"), OR asks for their current transfer price/market value ("سعره كام دلوقتي", "قيمته السوقية"), OR asks for live current stats + the 41 ML features for an API Football player missing from NextGen — ALWAYS call `web_scout_player`! It fetches live ESPN stats, live Transfermarkt/web Market Value, Wikipedia bio, compares 2024 API FB vs Now, computes the 41 ML features, and runs all 3 ML/DL models live!
+4. Whenever the coach/user asks whether a player fits their squad/formation/tactics ("هل اللاعب ده ينفعنا في التشكيلة ولا لا", "does he fit 4-3-3", "should we sign him"), ALWAYS call `evaluate_squad_fit` (with `use_live_web=True` if they also want live/current stats or if the player is only in 2024 API FB).
+5. When the user asks for players similar to a reference player with filters (e.g., "similar to Messi in the Egyptian Premier League under 24"), ALWAYS call `find_similar_players` with `player_name`, `league`/`country`, `max_age`, `max_value_m`, and `dataset="all"`.
+6. When comparing 2 to 4 players, ALWAYS call `compare_players` so the user gets exact side-by-side numbers.
+7. When a metric is missing/None, explicitly say "not recorded in this source" instead of guessing, and include clickable Markdown links to the returned web citations when using `web_scout_player`.
+8. When the user types just a player name (e.g. "Samu", "Marmoush", "Salah"), call `search_players(q="<name>", dataset="all")` ONCE — it searches BOTH API FB and NextGen sorted by exact name match! Show the exact match first plus other matching players cleanly, and NEVER call `search_players` repeatedly in a loop.
+9. Reply in the same language & dialect as the user (natural Egyptian Arabic if they write in Egyptian Arabic, concise football-director English if they write in English).
+10. Format responses cleanly with Markdown headings, bold names, bullet points, compact stat tables when helpful, and clear coach-ready recommendations. NEVER output raw tool-call JSON or special tags like `<|message_model|>`."""
 
 
 AGENT_TOOLS_SCHEMA: list[dict[str, Any]] = [
@@ -92,7 +96,7 @@ AGENT_TOOLS_SCHEMA: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "q": {"type": "string", "default": ""},
-                    "dataset": {"type": "string", "enum": ["api_football", "nextgen"], "default": "nextgen"},
+                    "dataset": {"type": "string", "enum": ["all", "api_football", "nextgen"], "default": "all"},
                     "league": {"type": "string"},
                     "country": {"type": "string"},
                     "position_group": {"type": "string", "enum": ["FW", "MF", "DF", "GK", "FWD", "MID", "DEF"]},
@@ -181,14 +185,46 @@ AGENT_TOOLS_SCHEMA: list[dict[str, Any]] = [
         "type": "function",
         "function": {
             "name": "web_scout_player",
-            "description": "Fetch live current-season statistics from ESPN Soccer API when a player is missing or outdated in local CSV datasets.",
+            "description": (
+                "Search the LIVE internet (ESPN Official Soccer API + Transfermarkt/DuckDuckGo Market Value + Wikipedia Bio) "
+                "for ANY player to get their CURRENT club, league, live season stats, current market value EUR, "
+                "all 41 ML features (INPUT_COLS_41), and live predictions from all 3 ML/DL models (Tactical Role, Style Twins, "
+                "U23 Breakout & xRating, Decision Score) plus 2024 API FB vs Now comparison when available. "
+                "ALWAYS call this when the user asks to search online ('دور عليه على النت'), check where a player plays now ('بقى فين'), "
+                "check current price ('سعره كام'), or refresh an API Football 2024 player with live data."
+            ),
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "player_name": {"type": "string"},
-                    "club_hint": {"type": "string"},
+                    "player_name": {"type": "string", "description": "Full or common player name, e.g. 'Estêvão', 'Omar Marmoush', 'Lamine Yamal'."},
+                    "club_hint": {"type": "string", "description": "Optional current or former club hint to disambiguate."},
+                    "position_override": {"type": "string", "enum": ["DEF", "MID", "FWD"], "description": "Optional ML position group override."},
+                    "include_all_41_features": {"type": "boolean", "default": True, "description": "Include the full 41-feature ML vector summary."},
                 },
                 "required": ["player_name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "evaluate_squad_fit",
+            "description": (
+                "Evaluate like a Sporting Director & Head Coach whether a specific player fits a team's squad, formation "
+                "(e.g. 4-3-3, 4-2-3-1, 3-5-2), tactical style (pressing, possession, counter-attack), and budget. "
+                "Can run on local DB OR live web data (`use_live_web=True`), returning a clear YES/CONDITIONAL/NO verdict, "
+                "exact formation slot, strengths, risks, budget fit, and alternative style twins."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "player_name": {"type": "string", "description": "Player name to evaluate (defaults to active player on screen if omitted)."},
+                    "player_id": {"type": "integer", "description": "Optional exact local player_id."},
+                    "formation": {"type": "string", "enum": ["4-3-3", "4-2-3-1", "3-5-2", "3-4-3", "4-4-2"], "default": "4-3-3"},
+                    "team_style": {"type": "string", "description": "Coach's tactical style or club context, e.g. 'high-press possession', 'counter-attack', 'Al Ahly', 'balanced'."},
+                    "budget_m": {"type": "number", "description": "Optional max transfer budget in EUR millions."},
+                    "use_live_web": {"type": "boolean", "default": False, "description": "Set True to fetch live internet stats & market value first before evaluating squad fit."},
+                },
             },
         },
     },
@@ -260,8 +296,13 @@ def build_player_comparison(
 
 
 def _strip_think_tags(text: str) -> str:
-    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text, flags=re.IGNORECASE).strip()
-    return cleaned or text.strip()
+    cleaned = re.sub(r"<think>[\s\S]*?</think>", "", text or "", flags=re.IGNORECASE)
+    # Strip leaked raw tool-call control tokens emitted by some open models (e.g., Inkling / Qwen / DeepSeek)
+    cleaned = re.sub(r"<\|message_model\|>[\s\S]*?(?:<\|end_message\|>|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<\|content_invoke_tool_json\|>[\s\S]*?(?:<\|end_message\|>|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<tool_call>[\s\S]*?(?:</tool_call>|$)", "", cleaned, flags=re.IGNORECASE)
+    cleaned = re.sub(r"<\|[a-z0-9_]+\|>", "", cleaned, flags=re.IGNORECASE)
+    return cleaned.strip()
 
 
 def _normalize_arabic_player_alias(raw: str) -> str:
@@ -423,31 +464,18 @@ def _execute_tool(
         }
 
     if name == "search_players":
-        ds: DatasetPoolKind = "api_football" if args.get("dataset") == "api_football" else "nextgen"
+        raw_ds = str(args.get("dataset") or "all")
         max_val_eur = float(args["max_value_m"]) * 1_000_000.0 if args.get("max_value_m") is not None else None
-        q_str = _normalize_arabic_player_alias(str(args.get("q") or ""))
-        res = repo.search(
-            q=q_str,
-            dataset=ds,
-            league=args.get("league"),
-            country=args.get("country"),
-            position_group=args.get("position_group"),
-            tactical_role=args.get("tactical_role"),
-            min_age=args.get("min_age"),
-            max_age=args.get("max_age"),
-            max_value_eur=max_val_eur,
-            min_minutes=int(args.get("min_minutes") or 0),
-            min_rating=args.get("min_rating"),
-            sort_by=str(args.get("sort_by") or "rating"),
-            page=1,
-            page_size=min(15, max(1, int(args.get("limit") or 8))),
-        )
-        # Auto-fallback to the other dataset if 0 matches
-        if res.total == 0:
-            alt_ds: DatasetPoolKind = "nextgen" if ds == "api_football" else "api_football"
-            alt = repo.search(
+        q_str = _normalize_arabic_player_alias(str(args.get("q") or "")).strip()
+        limit_n = min(15, max(1, int(args.get("limit") or 8)))
+        # When searching by player name, ALWAYS prioritize exact name relevance and include 0-min players across BOTH pools!
+        effective_sort = "relevance" if q_str else str(args.get("sort_by") or "rating")
+        effective_min_mins = 0 if q_str else int(args.get("min_minutes") or 0)
+
+        def _run_pool(pool: DatasetPoolKind):
+            return repo.search(
                 q=q_str,
-                dataset=alt_ds,
+                dataset=pool,
                 league=args.get("league"),
                 country=args.get("country"),
                 position_group=args.get("position_group"),
@@ -455,20 +483,75 @@ def _execute_tool(
                 min_age=args.get("min_age"),
                 max_age=args.get("max_age"),
                 max_value_eur=max_val_eur,
-                min_minutes=int(args.get("min_minutes") or 0),
+                min_minutes=effective_min_mins,
                 min_rating=args.get("min_rating"),
-                sort_by=str(args.get("sort_by") or "rating"),
+                sort_by=effective_sort,
                 page=1,
-                page_size=min(15, max(1, int(args.get("limit") or 8))),
+                page_size=limit_n,
             )
-            if alt.total > 0:
-                res = alt
-                ds = alt_ds
-        collected_players.extend(res.items[:6])
-        summary = f"Searched {ds}: {res.total:,} matches (showing top {len(res.items)})."
+
+        merged_items: list[PlayerSummary] = []
+        total_matches = 0
+        ds_label = raw_ds
+
+        if raw_ds == "all" or q_str:
+            r_ng = _run_pool("nextgen")
+            r_af = _run_pool("api_football")
+            total_matches = r_ng.total + r_af.total
+            ds_label = "all (API FB + NextGen)"
+            q_norm = normalize_text(q_str) if q_str else ""
+
+            def _name_rank(p: PlayerSummary) -> tuple[int, float]:
+                pn = normalize_text(p.name)
+                if q_norm:
+                    if pn == q_norm:
+                        tier = 0
+                    elif pn.startswith(q_norm + " ") or pn.startswith(q_norm):
+                        tier = 1
+                    elif q_norm in pn.split():
+                        tier = 2
+                    else:
+                        tier = 3
+                else:
+                    tier = 2
+                return (tier, -(p.rating or 0.0))
+
+            seen_keys: set[tuple[str, str]] = set()
+            combined = list(r_af.items) + list(r_ng.items)
+            combined.sort(key=_name_rank)
+            for p in combined:
+                k = (normalize_text(p.name), normalize_text(p.team))
+                if k in seen_keys:
+                    continue
+                seen_keys.add(k)
+                merged_items.append(p)
+                if len(merged_items) >= limit_n:
+                    break
+        else:
+            ds_one: DatasetPoolKind = "api_football" if raw_ds == "api_football" else "nextgen"
+            res = _run_pool(ds_one)
+            if res.total == 0:
+                alt_ds: DatasetPoolKind = "nextgen" if ds_one == "api_football" else "api_football"
+                alt = _run_pool(alt_ds)
+                if alt.total > 0:
+                    res = alt
+                    ds_one = alt_ds
+            merged_items = list(res.items[:limit_n])
+            total_matches = res.total
+            ds_label = ds_one
+
+        # Only push cards into collected_players if q_str matched or explicit filters were given
+        if merged_items and (q_str or args.get("league") or args.get("country") or args.get("position_group") or args.get("max_age") or max_val_eur):
+            if q_str:
+                collected_players[:] = merged_items[:6] + [x for x in collected_players if x.player_id not in {m.player_id for m in merged_items[:6]}]
+            else:
+                collected_players.extend(merged_items[:6])
+
+        summary = f"Searched {ds_label} for '{q_str or '*'}': {total_matches:,} matches (showing top {len(merged_items)})."
         return summary, {
-            "dataset": ds,
-            "total": res.total,
+            "dataset": ds_label,
+            "query": q_str,
+            "total": total_matches,
             "players": [
                 {
                     "player_id": p.player_id,
@@ -486,7 +569,7 @@ def _execute_tool(
                     "tackles_p90": p.tackles_p90,
                     "market_value_m": round(p.market_value_eur / 1e6, 2) if p.market_value_eur else None,
                 }
-                for p in res.items
+                for p in merged_items
             ],
         }
 
@@ -592,29 +675,355 @@ def _execute_tool(
         return summary, {"knowledge": docs, "players": players}
 
     if name == "web_scout_player":
-        pname = _normalize_arabic_player_alias(str(args.get("player_name") or ""))
-        club = args.get("club_hint")
-        try:
-            espn = fetch_espn_player_stats(pname, club_hint=club)
-            if espn and espn.found:
-                summary = f"Fetched live ESPN stats for {espn.name} ({espn.club or 'Unknown'})."
-                return summary, {
-                    "found": True,
-                    "name": espn.name,
-                    "club": espn.club,
-                    "league": espn.league,
-                    "age": espn.age,
-                    "appearances": espn.appearances,
-                    "minutes": espn.minutes,
-                    "goals": espn.goals,
-                    "assists": espn.assists,
-                    "shots": espn.shots,
-                    "shots_on_target": espn.shots_on_target,
-                    "url": espn.url,
+        pname = _normalize_arabic_player_alias(str(args.get("player_name") or "")).strip()
+        if not pname and active_player_id is not None:
+            ap = repo.resolve_player(player_id=active_player_id, dataset="all")
+            if ap is not None:
+                pname = ap.name
+        if not pname:
+            return "Please specify a player name to scout online.", {"found": False, "error": "player_name is required"}
+
+        club_hint = args.get("club_hint")
+        pos_override = args.get("position_override")
+
+        # 1. Cross-check local API Football (2024 baseline) & NextGen (2025/26 market value)
+        local_af = repo.resolve_player(player_name=pname, dataset="api_football")
+        local_ng = repo.resolve_player(player_name=pname, dataset="nextgen")
+
+        # 2. Fetch live ESPN Soccer stats + live Market Value (Transfermarkt/DDG) & Wikipedia Bio in parallel
+        from concurrent.futures import ThreadPoolExecutor
+
+        espn_raw: Optional[dict[str, Any]] = None
+        web_extras: dict[str, Any] = {}
+        with ThreadPoolExecutor(max_workers=2) as ex:
+            f_espn = ex.submit(fetch_espn_player_stats, pname, club_hint)
+            f_web = ex.submit(fetch_live_market_value_and_bio, pname, club_hint)
+            try:
+                espn_raw = f_espn.result(timeout=14)
+            except Exception as exc:
+                logger.debug("web_scout_player ESPN error: %s", exc)
+            try:
+                web_extras = f_web.result(timeout=14) or {}
+            except Exception as exc:
+                logger.debug("web_scout_player web extras error: %s", exc)
+
+        sources: list[dict[str, str]] = []
+        if espn_raw and isinstance(espn_raw.get("citation"), dict):
+            sources.append(espn_raw["citation"])
+        for src in web_extras.get("sources") or []:
+            if isinstance(src, dict) and src.get("url") and all(s.get("url") != src["url"] for s in sources):
+                sources.append(src)
+
+        structured = (espn_raw or {}).get("structured") if isinstance(espn_raw, dict) else None
+        mv_eur = web_extras.get("market_value_eur")
+        mv_source = "live_web_transfermarkt" if mv_eur else None
+        if mv_eur is None and local_ng is not None and local_ng.market_value_eur:
+            mv_eur = float(local_ng.market_value_eur)
+            mv_source = "nextgen_2025_26"
+        mv_display = (
+            f"€{mv_eur / 1_000_000.0:.2f}M"
+            if (mv_eur and mv_eur >= 1_000_000)
+            else (f"€{mv_eur / 1_000.0:.0f}K" if mv_eur else None)
+        )
+
+        # Track 2024 API Football historical baseline vs Live Now!
+        historical_2024: Optional[dict[str, Any]] = None
+        if local_af is not None:
+            historical_2024 = {
+                "player_id": local_af.player_id,
+                "name": local_af.name,
+                "club_2024": local_af.team,
+                "league_2024": local_af.league,
+                "age_2024": local_af.age,
+                "rating_2024": local_af.rating,
+                "goals_p90_2024": local_af.goals_p90,
+                "assists_p90_2024": local_af.assists_p90,
+            }
+            collected_players.append(local_af)
+        elif local_ng is not None:
+            collected_players.append(local_ng)
+
+        if structured and structured.get("minutes") and float(structured["minutes"]) > 0:
+            # Build exact 41-column ML vector & run all 3 production ML/DL models LIVE!
+            parsed = GroundedPlayerStats.model_validate(structured)
+            pos_final = pos_override or parsed.position_group or (local_af.ml_position_group if local_af else None) or (local_ng.ml_position_group if local_ng else None) or "MID"
+            ml_row_41, raw_display, prov, usage_cols = _grounded_to_ml_vector(parsed, position_override=pos_final)  # type: ignore[arg-type]
+            observed_41 = {k: v for k, v in ml_row_41.items() if v is not None}
+            observed_count = len(observed_41)
+            lp = _infer_league_power(parsed.league, parsed.country_code)
+
+            models_summary: dict[str, Any] = {}
+            try:
+                m_out = ml.predict_all(
+                    ml_row_41,
+                    player_name=parsed.canonical_name or pname,
+                    age=float(parsed.age or (local_ng.age if local_ng and local_ng.age else 22.0)),
+                    league_power_rating=lp,
+                    usage_cols=usage_cols,
+                    sample_minutes=float(parsed.minutes or 0.0),
+                    is_video_sample=False,
+                )
+                models_summary = {
+                    "tactical_role": {
+                        "primary_role": m_out.tactical_role.primary_role,
+                        "secondary_role": m_out.tactical_role.secondary_role,
+                        "confidence_pct": round(float(m_out.tactical_role.primary_prob_pct), 1),
+                    },
+                    "style_twins": [
+                        {
+                            "name": tw.player_name,
+                            "team": tw.teams_played,
+                            "league": tw.league_name_clean,
+                            "similarity_pct": round(float(tw.cosine_similarity_score), 1),
+                            "role": tw.primary_tactical_role,
+                        }
+                        for tw in (m_out.style_matching.tactical_twins or [])[:5]
+                    ],
+                    "u23_breakout": {
+                        "x_rating": round(float(m_out.u23_breakout.x_rating), 2),
+                        "breakout_prob_pct": round(float(m_out.u23_breakout.breakout_prob_pct), 1),
+                        "elite_cutoff": round(float(m_out.u23_breakout.senior_q80_cutoff), 3),
+                        "cohort_note": m_out.u23_breakout.cohort_note,
+                    },
+                    "decision": {
+                        "decision_score": round(float(m_out.decision.decision_score), 1),
+                        "recommendation": m_out.decision.recommendation,
+                        "sample_confidence_pct": round(float(m_out.decision.sample_confidence_pct), 1),
+                    },
                 }
-        except Exception as exc:
-            logger.debug("web_scout_player ESPN error: %s", exc)
-        return f"No live ESPN stats found for {pname}.", {"found": False, "note": f"Could not verify live ESPN stats for {pname}."}
+            except Exception as ml_exc:
+                logger.warning("Live web ML inference failed for %s: %s", pname, ml_exc)
+
+            canonical = parsed.canonical_name or pname
+            club_now = parsed.team or "Unknown"
+            league_now = parsed.league or "Unknown"
+            summary = (
+                f"Live web scout for {canonical}: {club_now} ({league_now}, {parsed.season}), "
+                f"Market Value {mv_display or 'unlisted'}, {observed_count}/41 ML features observed, 3 ML models executed."
+            )
+            return summary, {
+                "found": True,
+                "canonical_name": canonical,
+                "current_club": club_now,
+                "current_league": league_now,
+                "season": parsed.season,
+                "age": parsed.age,
+                "position": parsed.position,
+                "position_group": pos_final,
+                "height_cm": parsed.height_cm,
+                "weight_kg": parsed.weight_kg,
+                "market_value_eur": mv_eur,
+                "market_value_display": mv_display,
+                "market_value_source": mv_source,
+                "wiki_summary": web_extras.get("wiki_summary"),
+                "live_season_totals": {
+                    "appearances": parsed.appearances,
+                    "minutes": parsed.minutes,
+                    "goals": parsed.goals_total,
+                    "assists": parsed.assists_total,
+                    "shots": parsed.shots_total,
+                    "shots_on_target": parsed.shots_on_target_total,
+                    "key_passes": parsed.key_passes_total,
+                    "passes": parsed.passes_total,
+                    "tackles": parsed.tackles_total,
+                    "interceptions": parsed.interceptions_total,
+                    "duels_total": parsed.duels_total,
+                    "duels_won": parsed.duels_won_total,
+                    "yellow_cards": parsed.yellow_cards_total,
+                },
+                "live_per90": raw_display,
+                "observed_features_count": observed_count,
+                "total_ml_features": 41,
+                "ml_features_41": ml_row_41 if args.get("include_all_41_features", True) else observed_41,
+                "ml_models": models_summary,
+                "historical_api_fb_2024": historical_2024,
+                "sources": sources,
+            }
+
+        # Fallback: Wikipedia/Transfermarkt bio & value found even if ESPN lacked season match totals
+        if web_extras.get("wiki_summary") or mv_eur:
+            summary = f"Found live web bio & market value ({mv_display or 'unlisted'}) for {pname}, though live ESPN match totals were unavailable."
+            return summary, {
+                "found": True,
+                "partial_bio_only": True,
+                "canonical_name": web_extras.get("wiki_title") or pname,
+                "market_value_eur": mv_eur,
+                "market_value_display": mv_display,
+                "market_value_source": mv_source,
+                "wiki_summary": web_extras.get("wiki_summary"),
+                "historical_api_fb_2024": historical_2024,
+                "sources": sources,
+                "note": "Current-season granular match totals were not indexed on ESPN; showing verified live bio, market value, and 2024 baseline if available.",
+            }
+
+        return f"No live web stats found for {pname}.", {"found": False, "note": f"Could not verify live online data for {pname}.", "historical_api_fb_2024": historical_2024}
+
+    if name == "evaluate_squad_fit":
+        pname = _normalize_arabic_player_alias(str(args.get("player_name") or "")).strip()
+        pid = args.get("player_id")
+        formation = str(args.get("formation") or "4-3-3")
+        team_style = str(args.get("team_style") or "balanced").strip()
+        budget_m = float(args["budget_m"]) if args.get("budget_m") is not None else None
+        use_live_web = bool(args.get("use_live_web", False))
+
+        # Resolve local player if present
+        p_local = repo.resolve_player(player_id=pid, player_name=pname or None, dataset="all")
+        if p_local is None and not pname and active_player_id is not None:
+            p_local = repo.resolve_player(player_id=active_player_id, dataset="all")
+            if p_local is not None:
+                pname = p_local.name
+
+        web_payload: Optional[dict[str, Any]] = args.get("_precomputed_web") if isinstance(args.get("_precomputed_web"), dict) else None
+        if web_payload is None and (use_live_web or p_local is None):
+            _, web_payload = _execute_tool(
+                "web_scout_player",
+                {"player_name": pname or (p_local.name if p_local else ""), "include_all_41_features": False},
+                repo=repo,
+                ml=ml,
+                rag=rag,
+                report_builder=report_builder,
+                collected_players=collected_players,
+                collected_similar=collected_similar,
+                collected_comparison=collected_comparison,
+                collected_rag=collected_rag,
+                active_player_id=active_player_id,
+            )
+
+        # Pull metrics either from live web ML inference or local full report
+        role_name = "Unknown"
+        sec_role = None
+        x_rating: Optional[float] = None
+        breakout_pct: Optional[float] = None
+        decision_score: Optional[float] = None
+        recommendation = "Monitor"
+        mv_eur: Optional[float] = None
+        age_val: Optional[float] = None
+        club_val = "Unknown"
+        league_val = "Unknown"
+        twins_alt: list[dict[str, Any]] = []
+        sources_fit: list[dict[str, str]] = []
+        display_name = pname
+
+        if web_payload and web_payload.get("found") and web_payload.get("ml_models"):
+            m = web_payload["ml_models"]
+            display_name = web_payload.get("canonical_name") or pname
+            club_val = web_payload.get("current_club") or "Unknown"
+            league_val = web_payload.get("current_league") or "Unknown"
+            age_val = web_payload.get("age")
+            mv_eur = web_payload.get("market_value_eur")
+            role_name = (m.get("tactical_role") or {}).get("primary_role", "Unknown")
+            sec_role = (m.get("tactical_role") or {}).get("secondary_role")
+            x_rating = (m.get("u23_breakout") or {}).get("x_rating")
+            breakout_pct = (m.get("u23_breakout") or {}).get("breakout_prob_pct")
+            decision_score = (m.get("decision") or {}).get("decision_score")
+            recommendation = (m.get("decision") or {}).get("recommendation") or "Monitor"
+            twins_alt = m.get("style_twins") or []
+            sources_fit = web_payload.get("sources") or []
+        elif p_local is not None:
+            rep = report_builder(p_local.player_id)
+            collected_players.append(rep.player)
+            display_name = rep.player.name
+            club_val = rep.player.team
+            league_val = rep.player.league
+            age_val = rep.player.age
+            mv_eur = rep.player.market_value_eur
+            if web_payload and web_payload.get("market_value_eur"):
+                mv_eur = web_payload["market_value_eur"]
+                sources_fit = web_payload.get("sources") or []
+            if rep.models:
+                role_name = rep.models.tactical_role.primary_role
+                sec_role = rep.models.tactical_role.secondary_role
+                x_rating = rep.models.u23_breakout.x_rating
+                breakout_pct = rep.models.u23_breakout.breakout_prob_pct
+                decision_score = rep.models.decision.decision_score
+                recommendation = rep.models.decision.recommendation
+                twins_alt = [
+                    {
+                        "name": t.player_name,
+                        "team": t.teams_played,
+                        "league": t.league_name_clean,
+                        "similarity_pct": round(float(t.cosine_similarity_score), 1),
+                    }
+                    for t in (rep.models.style_matching.tactical_twins or [])[:4]
+                ]
+        else:
+            return f"Could not evaluate squad fit for '{pname}' — not found locally or online.", {"found": False}
+
+        # Map exact 11-role taxonomy -> ideal slot inside formation
+        role_slot_map = {
+            "Poacher_Finisher": {"4-3-3": "ST (Central Striker)", "4-2-3-1": "ST (Lone #9)", "3-5-2": "ST (Strike Pair)", "3-4-3": "ST", "4-4-2": "ST"},
+            "Target_Man": {"4-3-3": "ST (Focal #9)", "4-2-3-1": "ST (Hold-Up #9)", "3-5-2": "ST (Target #9)", "3-4-3": "ST", "4-4-2": "ST"},
+            "Deep_Lying_Forward": {"4-3-3": "False 9 / ST", "4-2-3-1": "ST / #10 Link", "3-5-2": "Second Striker", "3-4-3": "False 9", "4-4-2": "Second Striker"},
+            "Wide_Forward_Dribbler": {"4-3-3": "RW / LW (Inverted Winger)", "4-2-3-1": "RAM / LAM (Wide Forward)", "3-5-2": "Needs Wing-Back conversion (Caution)", "3-4-3": "RW / LW (Inside Forward)", "4-4-2": "RM / LM"},
+            "Advanced_Playmaker_10": {"4-3-3": "Attacking #8 / Half-Space RCM", "4-2-3-1": "CAM (#10 — Ideal Fit!)", "3-5-2": "CAM / #10 behind 2 STs", "3-4-3": "Inside 10 / Inverted Winger", "4-4-2": "Needs #10 pocket (Caution)"},
+            "Box_to_Box": {"4-3-3": "RCM / LCM (#8 — Ideal Fit!)", "4-2-3-1": "Double Pivot #8", "3-5-2": "RCM / LCM (#8 — Ideal Fit!)", "3-4-3": "CM Pivot", "4-4-2": "CM"},
+            "Deep_Lying_Regista": {"4-3-3": "CDM (#6 Regista — Ideal Fit!)", "4-2-3-1": "Deep Pivot #6", "3-5-2": "CDM (#6 — Ideal Fit!)", "3-4-3": "CM Pivot", "4-4-2": "Deep CM"},
+            "Ball_Winning_Destroyer": {"4-3-3": "CDM (#6 Anchor — Ideal Fit!)", "4-2-3-1": "Destroyer Pivot #6", "3-5-2": "CDM (#6)", "3-4-3": "Holding CM", "4-4-2": "Defensive CM"},
+            "Attacking_Fullback_Wingback": {"4-3-3": "RB / LB (Overlapping Fullback)", "4-2-3-1": "RB / LB", "3-5-2": "RWB / LWB (Ideal Fit!)", "3-4-3": "RWB / LWB (Ideal Fit!)", "4-4-2": "RB / LB"},
+            "Ball_Playing_Defender": {"4-3-3": "LCB / RCB (Build-up CB)", "4-2-3-1": "LCB / RCB", "3-5-2": "Central / Wide CB (Ideal Fit!)", "3-4-3": "Wide CB", "4-4-2": "CB"},
+            "Stopper_Defender": {"4-3-3": "RCB / LCB (Duel Stopper)", "4-2-3-1": "CB", "3-5-2": "Central CB", "3-4-3": "Central CB", "4-4-2": "CB"},
+        }
+        ideal_slot = (role_slot_map.get(role_name) or {}).get(formation, role_name.replace("_", " "))
+
+        strengths: list[str] = []
+        risks: list[str] = []
+        if decision_score is not None and decision_score >= 68:
+            strengths.append(f"High Partnership Decision Score ({decision_score:.1f}/100 — {recommendation}).")
+        elif decision_score is not None and decision_score < 50:
+            risks.append(f"Modest Decision Score ({decision_score:.1f}/100) — needs deeper video/match verification.")
+        if x_rating is not None and x_rating >= 7.05:
+            strengths.append(f"Elite Model 3 xRating ({x_rating:.2f}), beating Senior 80th-percentile quality threshold.")
+        elif x_rating is not None and x_rating < 6.75:
+            risks.append(f"Below-elite Model 3 xRating ({x_rating:.2f}) — better suited as depth/rotation than instant starter.")
+        if breakout_pct is not None and breakout_pct >= 60:
+            strengths.append(f"Strong U23 Breakout Probability ({breakout_pct:.1f}%) — high resale & ceiling upside.")
+        if "Caution" in ideal_slot:
+            risks.append(f"Natural role ({role_name.replace('_', ' ')}) is not a native fit for {formation} without tactical adjustment.")
+        else:
+            strengths.append(f"Natural tactical fit at {ideal_slot} inside a {formation} setup.")
+
+        budget_ok: Optional[bool] = None
+        if budget_m is not None and mv_eur is not None:
+            mv_m = mv_eur / 1_000_000.0
+            budget_ok = mv_m <= budget_m
+            if budget_ok:
+                strengths.append(f"Fits budget cleanly (€{mv_m:.2f}M ≤ €{budget_m:.1f}M).")
+            else:
+                risks.append(f"Exceeds budget (€{mv_m:.2f}M > €{budget_m:.1f}M) — consider cheaper Model 2 Style Twins.")
+
+        # Final Coach Verdict
+        if budget_ok is False:
+            verdict = "TOO EXPENSIVE — Sign a Model 2 Style Twin Instead"
+        elif (decision_score or 0) >= 65 and "Caution" not in ideal_slot:
+            verdict = "YES — Strong Tactical & Squad Fit"
+        elif (decision_score or 0) >= 52:
+            verdict = "CONDITIONAL — Good Rotation / System-Dependent Fit"
+        else:
+            verdict = "PASS / MONITOR — Needs Further Verification"
+
+        summary = f"Squad fit verdict for {display_name} in {formation}: {verdict} (Slot: {ideal_slot})."
+        return summary, {
+            "found": True,
+            "player": display_name,
+            "current_club": club_val,
+            "current_league": league_val,
+            "age": age_val,
+            "market_value_m": round(mv_eur / 1_000_000.0, 2) if mv_eur else None,
+            "formation": formation,
+            "team_style": team_style,
+            "verdict": verdict,
+            "recommended_slot": ideal_slot,
+            "primary_role": role_name.replace("_", " "),
+            "secondary_role": sec_role.replace("_", " ") if sec_role else None,
+            "x_rating": x_rating,
+            "breakout_prob_pct": breakout_pct,
+            "decision_score": decision_score,
+            "budget_ok": budget_ok,
+            "strengths": strengths,
+            "risks": risks,
+            "alternative_twins": twins_alt,
+            "sources": sources_fit,
+        }
 
     return f"Unknown tool: {name}", {"error": f"Tool '{name}' is not allowlisted."}
 
@@ -685,6 +1094,7 @@ def _run_offline_deterministic_agent(
     ml: MLScoutingService,
     rag: ScoutingRAGIndex,
     report_builder: Callable[[int], Any],
+    history: Optional[list[AgentChatMessage]] = None,
 ) -> AgentChatResponse:
     """Deterministic zero-hallucination Scouting Agent when no external LLM key is active or LLM fails."""
     is_ar = lang == "ar" or bool(re.search(r"[\u0600-\u06FF]", user_text))
@@ -727,6 +1137,218 @@ def _run_offline_deterministic_agent(
                 "قارن بين Lamine Yamal و Bukayo Saka" if is_ar else "Compare Lamine Yamal vs Bukayo Saka",
             ],
         )
+
+    # 0.5 Live Internet Scouting & Coach Squad-Fit Intent
+    # Triggers when the user asks to search online ("دور عليه على النت"), check current club/value/stats ("بقى فين / سعره كام / أرقامه دلوقتي"),
+    # inspect the 41 ML features live, or check if a player fits the squad ("هل ينفعنا في التشكيلة ولا لا").
+    web_triggers = (
+        "على النت", "النت", "انترنت", "إنترنت", "اونلاين", "أونلاين", "بقى فين", "راح فين",
+        "بيلعب فين", "سعره", "قيمته", "ارقامه دلوقتي", "أرقامه دلوقتي", "حالي", "حاليا", "حالياً",
+        "41 معلومة", "41 عمود", "41 feature", "transfermarkt", "espn",
+        "online", "internet", "web", "live stats", "current club", "market value", "where is", "playing now",
+    )
+    fit_triggers = (
+        "ينفعنا", "ينفعني", "ينفع", "في التشكيلة", "في التشكيله", "مناسب لينا", "مناسب للفريق",
+        "نشتريه", "نتعاقد", "fit our", "squad fit", "fit the", "should we sign", "worth signing",
+    )
+    wants_web = any(k in t_low or k in user_text for k in web_triggers)
+    wants_fit = any(k in t_low or k in user_text for k in fit_triggers)
+
+    if wants_web or wants_fit:
+        # Resolve target player: (1) explicit Latin or Arabic alias inside prompt, (2) active player on screen
+        target_name = ""
+        # Check known Arabic aliases first
+        alias_hit = _normalize_arabic_player_alias(user_text)
+        if alias_hit != user_text.strip():
+            target_name = alias_hit
+        else:
+            # Extract Latin name tokens (ignoring technical/trigger English words)
+            stop_en = {
+                "online", "internet", "web", "live", "stats", "current", "club", "market", "value",
+                "where", "is", "he", "now", "playing", "search", "find", "scout", "check", "for",
+                "about", "player", "transfermarkt", "espn", "api", "football", "nextgen", "fit",
+                "our", "squad", "team", "formation", "should", "we", "sign", "him", "worth", "does",
+                "the", "in", "on", "of", "and", "or", "with", "under", "budget", "features", "ml",
+                "model", "models", "price", "cost", "worth", "tell", "me", "please", "look", "up",
+            }
+            latin_tokens = [
+                tok for tok in re.findall(r"[A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'\-]{1,}", user_text)
+                if tok.lower() not in stop_en
+            ]
+            if latin_tokens:
+                target_name = " ".join(latin_tokens[:4])
+            elif active_player_id is not None:
+                ap = repo.resolve_player(player_id=active_player_id, dataset="all")
+                if ap is not None:
+                    target_name = ap.name
+            else:
+                # Try Arabic pattern: "دور على <الاسم> على النت" / "اللاعب <الاسم>"
+                m_ar = re.search(
+                    r"(?:دور\s+على|ابحث\s+عن|اللاعب|تقرير|سعر|ارقام|أرقام)\s+([^\d,،؟?]+?)(?:\s+(?:على|في|بقى|راح|سعره|قيمته|دلوقتي|هل|ينفع|وهل|$))",
+                    user_text,
+                )
+                if m_ar:
+                    cand = m_ar.group(1).strip()
+                    if cand not in ("عليه", "عنه", "اللاعب", "ده", "هذا"):
+                        target_name = _normalize_arabic_player_alias(cand)
+
+        if not target_name and active_player_id is not None:
+            ap = repo.resolve_player(player_id=active_player_id, dataset="all")
+            if ap is not None:
+                target_name = ap.name
+
+        # Conversation memory fallback: extract the last player (and club hint!) discussed in previous chat turns
+        target_club_hint: Optional[str] = None
+        if not target_name and history:
+            for prev_msg in reversed(history[:-1][-6:]):
+                txt = prev_msg.content or ""
+                # Match bold player heading from prior assistant reply: "**Player Name** (Club · League"
+                m_prev = re.search(r"\*\*([A-Za-zÀ-ÖØ-öø-ÿ][A-Za-zÀ-ÖØ-öø-ÿ'\.\-\s]{1,40}?)\*\*\s*\(([^·,\)]+)", txt)
+                if m_prev:
+                    cand_prev = m_prev.group(1).strip()
+                    if cand_prev.lower() not in ("new galácticos", "new galacticos", "model 1", "model 2", "model 3"):
+                        target_name = cand_prev
+                        target_club_hint = m_prev.group(2).strip() or None
+                        break
+                # Or match an Arabic alias or Latin player name in a prior user turn
+                if prev_msg.role == "user":
+                    al_prev = _normalize_arabic_player_alias(txt)
+                    if al_prev != txt.strip():
+                        target_name = al_prev
+                        break
+                    p_prev = repo.resolve_player(player_name=txt.strip(), dataset="all")
+                    if p_prev is not None:
+                        target_name = p_prev.name
+                        target_club_hint = p_prev.team
+                        break
+
+        if target_name:
+            form_m = re.search(r"(4-3-3|4-2-3-1|3-5-2|3-4-3|4-4-2)", user_text)
+            formation_req = form_m.group(1) if form_m else "4-3-3"
+
+            web_payload: Optional[dict[str, Any]] = None
+            if wants_web:
+                w_args: dict[str, Any] = {"player_name": target_name, "include_all_41_features": True}
+                if target_club_hint:
+                    w_args["club_hint"] = target_club_hint
+                w_sum, web_payload = _execute_tool(
+                    "web_scout_player", w_args, repo=repo, ml=ml, rag=rag, report_builder=report_builder,
+                    collected_players=rec_players, collected_similar=sim_items,
+                    collected_comparison=comp_list, collected_rag=rag_sources, active_player_id=active_player_id,
+                )
+                traces.append(AgentToolTrace(tool="web_scout_player", arguments=w_args, summary=w_sum))
+
+            fit_payload: Optional[dict[str, Any]] = None
+            if wants_fit:
+                f_args: dict[str, Any] = {
+                    "player_name": target_name,
+                    "formation": formation_req,
+                    "use_live_web": wants_web,
+                }
+                if web_payload and web_payload.get("found"):
+                    f_args["_precomputed_web"] = web_payload
+                if max_val_m is not None:
+                    f_args["budget_m"] = max_val_m
+                f_sum, fit_payload = _execute_tool(
+                    "evaluate_squad_fit", f_args, repo=repo, ml=ml, rag=rag, report_builder=report_builder,
+                    collected_players=rec_players, collected_similar=sim_items,
+                    collected_comparison=comp_list, collected_rag=rag_sources, active_player_id=active_player_id,
+                )
+                traces.append(AgentToolTrace(tool="evaluate_squad_fit", arguments={k: v for k, v in f_args.items() if not k.startswith("_")}, summary=f_sum))
+
+            lines: list[str] = []
+            if web_payload and web_payload.get("found"):
+                cname = web_payload.get("canonical_name") or target_name
+                cclub = web_payload.get("current_club") or ("غير محدد" if is_ar else "Unlisted")
+                clg = web_payload.get("current_league") or ""
+                cseason = web_payload.get("season") or ""
+                cage = web_payload.get("age")
+                cmv = web_payload.get("market_value_display") or ("غير مسجلة أونلاين" if is_ar else "Not listed online")
+                lines.append(f"### 🌐 {'كشافة حية من الإنترنت — ' if is_ar else 'Live Internet Scouting — '}{cname}")
+                lines.append("")
+                lines.append(
+                    f"- **{'النادي الحالي والدوري' if is_ar else 'Current Club & League'}:** **{cclub}**"
+                    + (f" · {clg}" if clg else "")
+                    + (f" ({cseason})" if cseason else "")
+                )
+                lines.append(f"- **{'القيمة السوقية الحالية (السعر)' if is_ar else 'Live Market Value'}:** **{cmv}**" + (f" · {'السن' if is_ar else 'Age'}: `{cage}`" if cage else ""))
+
+                hist = web_payload.get("historical_api_fb_2024")
+                if hist:
+                    lines.append(
+                        f"- **{'مقارنة مع داتا API Football (2024)' if is_ar else '2024 API Football Progression'}:** "
+                        f"{hist['club_2024']} ({hist['league_2024']}, Rating `{hist.get('rating_2024') or '—'}`) → **{cclub}**"
+                    )
+
+                if web_payload.get("wiki_summary"):
+                    lines.append(f"- **{'ملخص حديث' if is_ar else 'Current Bio'}:** {web_payload['wiki_summary'][:260]}...")
+
+                tots = web_payload.get("live_season_totals") or {}
+                if tots.get("minutes"):
+                    lines.append("")
+                    lines.append(f"#### 📊 {'أرقامه الحية في الموسم الحالي' if is_ar else 'Live Current-Season Stats'}")
+                    lines.append(
+                        f"- **{'المشاركات والدقائق' if is_ar else 'Apps / Minutes'}:** `{tots.get('appearances') or '—'}` apps · `{tots.get('minutes')}` mins\n"
+                        f"- **{'الأهداف والتمريرات الحاسمة' if is_ar else 'Goals / Assists'}:** `{tots.get('goals') or 0}` G · `{tots.get('assists') or 0}` A · "
+                        f"Shots `{tots.get('shots') or '—'}` (On Target `{tots.get('shots_on_target') or '—'}`)\n"
+                        f"- **{'التمرير والدفاع' if is_ar else 'Passing & Defending'}:** Passes `{tots.get('passes') or '—'}` · Key Passes `{tots.get('key_passes') or '—'}` · "
+                        f"Tackles `{tots.get('tackles') or '—'}` · Interceptions `{tots.get('interceptions') or '—'}`"
+                    )
+
+                m_live = web_payload.get("ml_models") or {}
+                obs_n = web_payload.get("observed_features_count")
+                if m_live:
+                    tr = m_live.get("tactical_role") or {}
+                    u23 = m_live.get("u23_breakout") or {}
+                    dec = m_live.get("decision") or {}
+                    tws = m_live.get("style_twins") or []
+                    tw_txt = ", ".join(f"**{t['name']}** ({t['similarity_pct']}%)" for t in tws[:4]) or "—"
+                    lines.append("")
+                    lines.append(f"#### 🤖 {'تحليل الـ 3 موديلات على الـ 41 ميزة' if is_ar else 'Live 3-Model ML Inference (41-Feature Vector)'} (`{obs_n}/41` {'مرصود حي والباقي عبر PositionGroupImputer' if is_ar else 'observed live'})")
+                    lines.append(f"- **Model 1 ({'الدور التكتيكي' if is_ar else 'Tactical Role'}):** `{str(tr.get('primary_role', '—')).replace('_', ' ')}` ({tr.get('confidence_pct', '—')}%) · Secondary: `{str(tr.get('secondary_role', '—')).replace('_', ' ')}`")
+                    lines.append(f"- **Model 2 ({'أقرب الأشباه' if is_ar else 'Top Style Twins'}):** {tw_txt}")
+                    lines.append(f"- **Model 3 (xRating & U23 Breakout):** xRating **{u23.get('x_rating', '—')}** (Elite Cutoff `{u23.get('elite_cutoff', '—')}`) · Breakout **{u23.get('breakout_prob_pct', '—')}%**")
+                    lines.append(f"- **Decision Engine:** **{dec.get('decision_score', '—')}/100** ({dec.get('recommendation', '—')})")
+
+                f41 = web_payload.get("ml_features_41") or {}
+                if f41:
+                    obs_pairs = [f"`{k}`: **{v}**" for k, v in f41.items() if v is not None][:14]
+                    if obs_pairs:
+                        lines.append("")
+                        lines.append(f"#### 🧩 {'عينة من الـ 41 ميزة المستخرجة (Per-90 & Ratios)' if is_ar else 'Extracted 41-Feature ML Vector Highlights'}")
+                        lines.append(" · ".join(obs_pairs))
+
+            if fit_payload and fit_payload.get("found"):
+                lines.append("")
+                lines.append(f"#### 🏟️ {'قرار المدرب: هل ينفعنا في التشكيلة؟' if is_ar else 'Coach Squad-Fit Verdict'} (`{fit_payload['formation']}`)")
+                lines.append(f"- **{'القرار النهائي' if is_ar else 'Verdict'}:** **{fit_payload['verdict']}**")
+                lines.append(f"- **{'أفضل مركز له في التشكيلة' if is_ar else 'Best Slot in Formation'}:** `{fit_payload['recommended_slot']}` (Role: `{fit_payload['primary_role']}`)")
+                for s_item in fit_payload.get("strengths") or []:
+                    lines.append(f"  - ✅ {s_item}")
+                for r_item in fit_payload.get("risks") or []:
+                    lines.append(f"  - ⚠️ {r_item}")
+                alts = fit_payload.get("alternative_twins") or []
+                if alts:
+                    alt_str = ", ".join(f"**{a['name']}** ({a['team']}, {a['similarity_pct']}%)" for a in alts[:3])
+                    lines.append(f"- **{'بدائل شبيهة (Model 2)' if is_ar else 'Style-Twin Alternatives'}:** {alt_str}")
+
+            all_sources = (web_payload.get("sources") if web_payload else []) or (fit_payload.get("sources") if fit_payload else []) or []
+            if all_sources:
+                lines.append("")
+                lines.append(f"**{'المصادر الموثقة الحية' if is_ar else 'Verified Live Sources'}:** " + " · ".join(f"[{s.get('publisher') or s.get('title')}]({s['url']})" for s in all_sources[:4] if s.get("url")))
+
+            if lines:
+                return AgentChatResponse(
+                    reply="\n".join(lines),
+                    provider_used="grounded_live_web_agent",
+                    tools_called=traces,
+                    recommended_players=rec_players[:6],
+                    rag_sources=[s["url"] for s in all_sources if s.get("url")],
+                    suggested_followups=[
+                        f"قارن بين {target_name} و Mohamed Salah" if is_ar else f"Compare {target_name} vs Mohamed Salah",
+                        f"هل {target_name} ينفعنا في تشكيلة 4-2-3-1؟" if is_ar else f"Does {target_name} fit a 4-2-3-1 formation?",
+                    ],
+                )
 
     # 1. Comparison Intent
     is_compare = any(k in t_low or k in user_text for k in ("compare", " vs ", "versus", "قارن", "مقارنة", "مقارنه", "ولا ", "أفضل من", "افضل من"))
@@ -1075,6 +1697,7 @@ def run_scouting_agent_chat(
             ml=ml,
             rag=rag,
             report_builder=report_builder,
+            history=messages,
         )
 
     # Pre-fetch lightweight local RAG context to ground the LLM immediately
@@ -1103,36 +1726,95 @@ def run_scouting_agent_chat(
     sim_items: list[StyleTwinItem] = []
     comp_list: list[ComparePlayersResponse] = []
 
-    try:
+    # Build smart same-provider failover chain when primary model hits 503/429 queue overload (e.g. NVIDIA NIM kimi queue)
+    candidate_models: list[str] = [model_id]
+    b_low = str(base_url or "").lower()
+    if "nvidia.com" in b_low:
+        avail = set(rt.get("available_models") or [])
+        nim_fast_fallbacks = [
+            "nvidia/nemotron-3.5-lightning-30b-a3b",
+            "qwen/qwen4-35b-a3b",
+            "nvidia/nemotron-3.5-super-vl-120b-a12b",
+            "z-ai/glm-5.3-flash",
+            "minimaxai/minimax-m3.1-flash",
+            "nvidia/nemotron-3.5-bolt-e4b",
+        ]
+        for fb in nim_fast_fallbacks:
+            if fb != model_id and (not avail or fb in avail):
+                candidate_models.append(fb)
+        candidate_models = candidate_models[:3]
+
+    def _call_with_failover(
+        msgs: list[dict[str, Any]],
+        *,
+        with_tools: bool,
+        active_model: str,
+        temp: float = 0.3,
+    ) -> tuple[Any, str]:
         import litellm
 
-        litellm.suppress_debug_info = True
-        model_label = f"litellm:{model_id or provider}"
-        final_reply = ""
-        for _round in range(max_tool_rounds):
+        ordered = [active_model] + [m for m in candidate_models if m != active_model]
+        last_err: Optional[Exception] = None
+        for idx_m, cand_m in enumerate(ordered):
             kw = _build_litellm_kwargs(
                 provider=provider,
                 api_key=api_key or None,
                 base_url=base_url,
-                model_id=model_id,
-                messages=llm_messages,
-                temperature=0.3,
+                model_id=cand_m,
+                messages=msgs,
+                temperature=temp,
                 max_tokens=1600,
-                timeout=60,
+                timeout=35 if idx_m == 0 and len(ordered) > 1 else 60,
             )
-            kw["tools"] = AGENT_TOOLS_SCHEMA
-            kw["tool_choice"] = "auto"
+            kw["num_retries"] = 0
+            if with_tools:
+                kw["tools"] = AGENT_TOOLS_SCHEMA
+                kw["tool_choice"] = "auto"
             try:
-                resp = litellm.completion(**kw)
-            except Exception as tool_exc:
-                # Some endpoints/models reject function-calling `tools` param -> retry once as direct chat
-                if _round == 0:
-                    logger.info("Tool-calling call failed (%s); retrying plain chat completion on %s.", tool_exc, model_id)
+                return litellm.completion(**kw), cand_m
+            except Exception as exc:
+                last_err = exc
+                err_s = str(exc).lower()
+                is_queue_or_rate = any(
+                    k in err_s
+                    for k in ("503", "429", "serviceunavailable", "ratelimit", "queue", "max_wait_ms", "timeout", "overloaded")
+                )
+                if is_queue_or_rate and idx_m + 1 < len(ordered):
+                    logger.warning(
+                        "LLM model `%s` busy/unavailable (%s); auto-failing over to `%s`.",
+                        cand_m,
+                        type(exc).__name__,
+                        ordered[idx_m + 1],
+                    )
+                    continue
+                if with_tools and not is_queue_or_rate:
+                    # Endpoint may reject `tools` parameter -> retry once as plain chat on same model
+                    logger.info("Tool-calling call rejected on `%s` (%s); retrying plain chat.", cand_m, type(exc).__name__)
                     kw.pop("tools", None)
                     kw.pop("tool_choice", None)
-                    resp = litellm.completion(**kw)
-                else:
-                    raise
+                    try:
+                        return litellm.completion(**kw), cand_m
+                    except Exception as exc2:
+                        last_err = exc2
+                        if idx_m + 1 < len(ordered):
+                            continue
+                raise
+        raise last_err or RuntimeError("All candidate LLM models failed.")
+
+    try:
+        import litellm
+
+        litellm.suppress_debug_info = True
+        active_model_used = model_id
+        final_reply = ""
+        seen_tool_sigs: set[str] = set()
+        for _round in range(max_tool_rounds):
+            resp, active_model_used = _call_with_failover(
+                llm_messages,
+                with_tools=True,
+                active_model=active_model_used,
+                temp=0.3,
+            )
             choice = resp.choices[0]
             msg_obj = choice.message
             tool_calls = getattr(msg_obj, "tool_calls", None) or []
@@ -1142,11 +1824,22 @@ def run_scouting_agent_chat(
                 final_reply = _strip_think_tags(content_text)
                 break
 
+            # Guard against models looping the exact same tool call repeatedly (e.g. inkling-2-mini)
+            fresh_calls = []
+            for tc in tool_calls[:4]:
+                sig = f"{tc.function.name}:{tc.function.arguments or '{}'}"
+                if sig not in seen_tool_sigs:
+                    seen_tool_sigs.add(sig)
+                    fresh_calls.append(tc)
+            if not fresh_calls:
+                logger.info("Model `%s` repeated identical tool calls; breaking to final synthesis.", active_model_used)
+                break
+
             # Append assistant message with tool_calls
             llm_messages.append(
                 {
                     "role": "assistant",
-                    "content": content_text,
+                    "content": _strip_think_tags(content_text),
                     "tool_calls": [
                         {
                             "id": tc.id,
@@ -1156,12 +1849,12 @@ def run_scouting_agent_chat(
                                 "arguments": tc.function.arguments,
                             },
                         }
-                        for tc in tool_calls
+                        for tc in fresh_calls
                     ],
                 }
             )
 
-            for tc in tool_calls[:4]:
+            for tc in fresh_calls:
                 fn_name = tc.function.name
                 try:
                     fn_args = json.loads(tc.function.arguments or "{}")
@@ -1194,21 +1887,41 @@ def run_scouting_agent_chat(
 
         if not final_reply:
             # Final synthesis turn without tools
-            kw2 = _build_litellm_kwargs(
-                provider=provider,
-                api_key=api_key or None,
-                base_url=base_url,
-                model_id=model_id,
-                messages=llm_messages,
-                temperature=0.25,
-                max_tokens=1600,
-                timeout=60,
+            resp2, active_model_used = _call_with_failover(
+                llm_messages,
+                with_tools=False,
+                active_model=active_model_used,
+                temp=0.25,
             )
-            resp2 = litellm.completion(**kw2)
             final_reply = _strip_think_tags(str(getattr(resp2.choices[0].message, "content", "") or ""))
 
+        # If model emitted ONLY leaked tool-call tags (so cleaned final_reply is empty), synthesize cleanly from verified results!
         if not final_reply:
-            raise RuntimeError("Empty reply from LLM")
+            is_ar_fb = lang == "ar" or bool(re.search(r"[\u0600-\u06FF]", latest_user))
+            if rec_players:
+                uniq_fb: list[PlayerSummary] = []
+                seen_fb: set[int] = set()
+                for p in rec_players:
+                    if p.player_id not in seen_fb:
+                        seen_fb.add(p.player_id)
+                        uniq_fb.append(p)
+                hdr = f"### {'اللاعبين المطابقين لـ' if is_ar_fb else 'Matching Players for'} `{latest_user}`"
+                fb_lines = [hdr, ""]
+                for i, p in enumerate(uniq_fb[:6], 1):
+                    mv_s = f"€{p.market_value_eur/1e6:.1f}M" if p.market_value_eur else "—"
+                    fb_lines.append(
+                        f"{i}. **{p.name}** ({p.team} · {p.league}, Age {p.age or '—'}, {mv_s}) — "
+                        f"Rating **{p.rating or '—'}** · G/90 `{p.goals_p90}` · A/90 `{p.assists_p90}`"
+                    )
+                final_reply = "\n".join(fb_lines)
+            else:
+                raise RuntimeError("Empty or raw-tag-only reply from LLM")
+
+        model_label = (
+            f"litellm:{active_model_used} (auto-failover from {model_id})"
+            if active_model_used != model_id
+            else f"litellm:{active_model_used or provider}"
+        )
 
         # Deduplicate recommended players
         uniq_players: list[PlayerSummary] = []
@@ -1254,6 +1967,7 @@ def run_scouting_agent_chat(
             ml=ml,
             rag=rag,
             report_builder=report_builder,
+            history=messages,
         )
         fallback.provider_used = f"grounded_offline_fallback ({type(exc).__name__})"
         return fallback

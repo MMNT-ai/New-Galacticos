@@ -1,0 +1,49 @@
+project: New Galacticos — DEPI Storytelling Presentation
+authors:
+  - Khaled Rabbah
+  - Mohamed Mostafa
+canvas:
+  aspect_ratio: "16:9"
+  width_in: 13.333
+  height_in: 7.5
+  safe_margins_in:
+    left: 0.65
+    right: 0.65
+    top: 0.42
+    bottom: 0.45
+
+theme:
+  mode: light
+  source_of_truth: frontend/src/app/globals.css
+  palette:
+    bg_hero: "#F4F5F9"
+    bg_canvas: "#F5F7FB"
+    surface_card: "#FFFFFF"
+    surface_subtle: "#F8FAFC"
+    ink_primary: "#10172A"
+    ink_muted: "#5B6579"
+    ink_faint: "#6C778B"
+    hairline: "#E3E8F1"
+    accent_pitch_green: "#5F9C00"
+    accent_pitch_tint: "#EEF6E2"
+    accent_ai_violet: "#6B5CE0"
+    accent_ai_tint: "#F1EFFD"
+    accent_alert_rose: "#D93A6B"
+    accent_alert_tint: "#FDF0F4"
+
+typography:
+  primary_family: Segoe UI
+  scale_pt:
+    cover_title: 38
+    slide_headline: 24-28
+    subtitle: 12.4-13.5
+    section_eyebrow: 9.2
+    card_title: 13-15.5
+    body: 10.5-11.5
+    caption_footer: 9.2-9.5
+
+editorial_rules:
+  - Use Swiss editorial eyebrows (short accent rule + uppercase text) instead of repetitive top-left pill bubbles.
+  - Vary composition across adjacent slides (editorial hairline matrix, before/after contrast, pipeline split, interactive 3-card launcher, real artifact charts, hero KPI strip, image-led CV narrative, live launch).
+  - Never use decorative icons beside every bullet or fake/unverified charts.
+  - Preserve 100% native editability in Microsoft PowerPoint (no flattened slide images).
