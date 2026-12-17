@@ -38,6 +38,13 @@ data/models/
 launcher/pids.json
 launcher/logs/
 
+# Local-Only Defense Copy & Intermediate Presentation Build Renders (DRY / Single Source of Truth)
+depi project/
+presentation/working/
+presentation/final/
+presentation/previews/
+presentation/renders/contact_sheet_before.png
+
 # OS, Office Lock & Temp artifacts
 .DS_Store
 Thumbs.db

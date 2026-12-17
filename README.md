@@ -104,13 +104,13 @@ Engineered for sporting directors and coaches who want grounded, instant answers
 | :--- | :--- | :--- |
 | **83-Page Engineering Monograph (PDF)** | [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf) | Complete O'Reilly-style technical book covering ML/DL math, CV geometry, Agent/RAG architecture, live screenshots & engineering postmortems |
 | **Full Engineering Docs & OpenAPI 3.1** | [`docs/index.md`](docs/index.md) · [`openapi.yaml`](docs/04-api/openapi.yaml) | 12 structured arc42/engineering sections, STRIDE threat model, 41-feature MNAR specification & 31 REST API schemas |
-| **Modular Architecture Showcase** | [`depi project/README.md`](depi%20project/README.md) | Concept-by-concept breakdown of `ml and dl/` (`deep/` + `ml/` + 4 notebooks), `cv/` (5 concepts + Walkthrough Notebook), and `agent/` (4 concepts + Walkthrough Notebook) |
-| **Product Storytelling Pitch Deck** | [`presentation/final/New_Galacticos_DEPI_Story.pptx`](presentation/final/New_Galacticos_DEPI_Story.pptx) | 14-slide editable Light Mode product deck with native transitions, 84 interactive chapter links & 1-click stealth platform launcher ([Presenter Script](presentation/PRESENTATION_DEFENSE_SCRIPT_EG_AR.md)) |
+| **ML / DL Training Notebooks** | [`ML Project/`](ML%20Project/) | Canonical `Data_Preprocessing`, `Tactical_Role_Classifier`, `Playing_Style_Matching`, and `U23_Breakout_Detector` notebooks + PyTorch `dl_models.py` & `preprocessing.py` |
+| **Product Storytelling Pitch Deck** | [`presentation/New_Galacticos_DEPI_Story.pptx`](presentation/New_Galacticos_DEPI_Story.pptx) | 14-slide editable Light Mode product deck with native transitions, 84 interactive chapter links & 1-click stealth platform launcher ([Presenter Script](presentation/PRESENTATION_DEFENSE_SCRIPT_EG_AR.md)) |
 
 <div align="center">
   <img src="presentation/renders/contact_sheet_final.png" alt="Product Pitch Deck Overview" width="92%" />
   <br />
-  <sub><em>14-slide Product Pitch & Architecture Deck — <code>presentation/final/New_Galacticos_DEPI_Story.pptx</code></em></sub>
+  <sub><em>14-slide Product Pitch & Architecture Deck — <code>presentation/New_Galacticos_DEPI_Story.pptx</code></em></sub>
 </div>
 
 ---
@@ -130,8 +130,7 @@ New Galacticos/
 ├── pipeline/                       # Multi-key API-Football data collector across 36 domestic leagues
 ├── data/                           # Dual scouting datasets & calibrated sample match clip
 ├── docs/                           # 83-page Technical Monograph PDF, 12 engineering sections, screenshots & figures
-├── presentation/                   # Portable Python PPTX builder, COM motion script, previews & Visual QA reports
-├── depi project/                   # Concept-indexed architecture & walkthrough notebooks (ML/DL, CV, Agent)
+├── presentation/                   # Single canonical PPTX deck, reproducible builders, contact sheet & QA docs
 └── launcher/                       # 1-Click desktop launcher + stealth zero-CMD demo launcher
 ```
 
