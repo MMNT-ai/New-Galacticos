@@ -40,6 +40,6 @@
 - **Hellinger Feature Map:** Elementwise square-root embedding $\sqrt{p}$ mapping discrete probability vectors onto the unit hypersphere so Euclidean inner products correspond to Bhattacharyya overlap.
 - **LOOCV Residual:** Leave-One-Out Cross-Validation reprojection error in metres computed by withholding each pitch keypoint in turn, fitting a homography on the remaining keypoints, and measuring projected Euclidean distance.
 - **MNAR (Missing Not at Random):** Statistical missingness mechanism where an absent value is caused by the underlying domain event (for example, a center back taking zero shots produces `0/0 = NaN` conversion rate rather than `0.0%`).
-- **PLR Embeddings:** Periodic Linear-ReLU sinusoidal numerical feature encodings (`Gorishniy et al., NeurIPS 2022`) used in `PLRMultiTaskRoleNet` and `PLRBreakoutMultiTaskNet`.
+- **PLR Embeddings:** Periodic Linear-ReLU literature family (`Gorishniy et al., NeurIPS 2022`), implemented with `SiLU` activation (`dl_models.py#L59`) in `PLRMultiTaskRoleNet` and `PLRBreakoutMultiTaskNet`.
 - **Senior q80 Cutoff:** Position-specific 80th-percentile match rating threshold computed over senior players (`Age > 23`: `DEF = 7.038`, `FWD = 7.097`, `MID = 7.107`) used to define the binary elite target for Model 3.
 - **Usage-Blind Breakout Path:** Secondary Model 3 inference ensemble (`cat_impact` + `lgb_impact`) that excludes full-season usage columns (`start_rate_pct`, `minutes_per_appearance`) when evaluating short match video clips.

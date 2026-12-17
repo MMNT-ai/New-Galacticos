@@ -26,6 +26,11 @@ All visual assets referenced across the documentation are catalogued below with 
 | `FIG-03` | [diagrams-rendered/fig03_model2_umap_space.png](diagrams-rendered/fig03_model2_umap_space.png) | Real 2D UMAP projection of 7,033 players (`playing_style_matching/model.joblib`) + OOS retrieval metrics | `03-design/ml-and-cv-mathematics.md` |
 | `FIG-04` | [diagrams-rendered/fig04_pitch_homography_blending.png](diagrams-rendered/fig04_pitch_homography_blending.png) | Official 32 Roboflow pitch coordinates (`roboflow_pitch_coords_32`) + bidirectional anchor blending curve | `03-design/ml-and-cv-mathematics.md` |
 | `FIG-05` | [diagrams-rendered/fig05_kinematics_filtering.png](diagrams-rendered/fig05_kinematics_filtering.png) | Raw 1-frame differentiation noise vs 4-stage filtered `0.28 s` chord speed and deadband distance integration | `03-design/ml-and-cv-mathematics.md` |
+| `FIG-06` | [diagrams-rendered/fig06_plr_multitask_architecture.png](diagrams-rendered/fig06_plr_multitask_architecture.png) | Model 1 dataflow: MNAR preprocessing to PLR Fourier net + GBDT soft-voting ensemble (`7,033` players) | `03-design/ml-and-cv-mathematics.md` |
+| `FIG-07` | [diagrams-rendered/fig07_hellinger_hypersphere_metric.png](diagrams-rendered/fig07_hellinger_hypersphere_metric.png) | Model 2 orthogonal subspace fusion on `S^42` (`32-D` AE + `11-D` Hellinger simplex) | `03-design/ml-and-cv-mathematics.md` |
+| `FIG-08` | [diagrams-rendered/fig08_reid_bytetrack_siglip_flow.png](diagrams-rendered/fig08_reid_bytetrack_siglip_flow.png) | CV identity continuity: pitch-masked CMC + ByteTrack + 5-zone LAB/HSV gate + `5.0 s` SigLIP audit | `03-design/ml-and-cv-mathematics.md` |
+| `FIG-09` | [diagrams-rendered/fig09_pixel_to_pitch_coordinate_conventions.png](diagrams-rendered/fig09_pixel_to_pitch_coordinate_conventions.png) | Image `(u, v)` to metric pitch `(X, Y)` projective conventions + two-sided optical flow blending | `03-design/ml-and-cv-mathematics.md` |
+| `FIG-10` | [diagrams-rendered/fig10_scouting_agent_fti_rag.png](diagrams-rendered/fig10_scouting_agent_fti_rag.png) | Modern AI layer: LiteLLM router + 7 allowlisted tools + sublinear TF-IDF RAG + ESPN grounding gate | `03-design/agent-and-modern-ai-stack.md` |
 
 ---
 

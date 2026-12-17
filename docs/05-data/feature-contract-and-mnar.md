@@ -65,22 +65,53 @@ All percentage columns (`*_pct`) are strictly clamped to $[0.0, 100.0]$. Wheneve
 
 ## 2. Semantic MNAR Imputation and Preprocessing Pipeline
 
-Under Rubin's missing-data taxonomy (1976), missing efficiency percentages in football are Missing Not at Random (MNAR): a center back who takes zero shots yields `shot_on_target_pct = 0/0 = NaN` because of tactical role rather than sensor failure. Zero-filling efficiency percentages falsely signals poor finishing, while global median imputation assigns forward-like shooting rates to defenders.
+Under Rubin's missing-data taxonomy (1976), missing efficiency percentages in football are **Missing Not at Random (MNAR)**: a center back who takes zero shots yields `shot_on_target_pct = 0/0 = NaN` because of tactical role rather than sensor dropout. Zero-filling efficiency percentages falsely marks a non-shooter as a 0% finisher, whereas global median imputation leaks striker habits onto defenders.
 
-`ML Project/src/preprocessing.py` implements a two-branch preprocessing graph fitted strictly on training splits:
-1. **`PositionGroupImputer`:** Imputes missing action rates (`*_per90`) to `0.0`, and imputes missing percentages and biometrics (`*_pct`, `height_cm`, `weight_kg`, `bmi_proxy`) using within-position medians computed separately for `DEF`, `MID`, and `FWD`.
-2. **`DomainFeatureEngineer`:** Appends within-position quantile ranks (`*_pos_q` in $[0,1]$) and composite shooting, creative, and defensive indices.
-3. **Tree vs Neural Branches:** Gradient-boosted trees (`prep_tree`) consume raw scale plus position one-hot encoding; neural models (`prep_nn`) apply `QuantileTransformer(output_distribution="normal")` clipped to $[-3.5, +3.5]$ so short-minute per-90 outliers cannot distort gradients or cosine embeddings.
+> **Warning — Zero-Filling Efficiency vs. Event Rates:** Never collapse an entire DataFrame with `.fillna(0.0)` before running Model 1–3. Only *rate* columns (`*_per90`) safely default to `0.0` when unobserved; conditional ratios (`shot_on_target_pct`, `dribble_success_pct`, `duel_win_pct`) MUST remain `NaN` so `PositionGroupImputer` substitutes the within-position training median (`DEF`, `MID`, or `FWD`) while emitting explicit `*_is_missing` binary flags when missingness exceeds `3%`. **Where semantic imputation stops:** for multi-position hybrids deployed in unfamiliar roles (e.g., an inverted wingback fielding as a winger with zero recorded tackles), `position_group` median reflects defensive norms rather than full midfield distributions until sufficient sample minutes accumulate.
+
+### Annotated Repository Code (`ML Project/src/preprocessing.py#L152-177`)
+```python
+    def fit(self, X: pd.DataFrame, y: Any = None) -> "PositionGroupImputer":
+        cols = self.num_cols if self.num_cols is not None else [
+            c for c in X.select_dtypes(include=[np.number]).columns if c != self.group_col
+        ]
+        self.cols_ = [c for c in cols if c in X.columns]
+        self.zero_cols_ = set(self.zero_fill_cols if self.zero_fill_cols is not None else RATE_ZERO_FILL_COLS)
+        self.group_medians_ = X.groupby(self.group_col)[self.cols_].median()
+        self.global_medians_ = X[self.cols_].median()
+        self.flag_cols_ = [
+            c for c in MISSING_FLAG_CANDIDATES if c in self.cols_ and X[c].isna().mean() >= 0.03
+        ] if self.add_missing_indicators else []
+        return self
+
+    def transform(self, X: pd.DataFrame) -> pd.DataFrame:
+        out = X.copy()
+        if self.add_missing_indicators and self.flag_cols_:
+            for c in self.flag_cols_:
+                out[f"{c}_is_missing"] = out[c].isna().astype(np.float32)
+
+        for col in self.cols_:
+            if self.semantic and col in self.zero_cols_:
+                out[col] = out[col].fillna(0.0)
+            else:
+                fill_vals = out[self.group_col].map(self.group_medians_[col]).fillna(self.global_medians_[col])
+                out[col] = out[col].fillna(fill_vals).fillna(0.0)
+        return out
+```
+
+Downstream of `PositionGroupImputer`, `ScoutingFeatureEngineer` computes 10 ratio-stabilized domain features (`fe_shot_accuracy_smooth`, `fe_attack_vs_defense_logratio`, `fe_physical_duel_index`, etc.) and `WithinPositionQuantileTransformer` maps continuous features to position-conditional percentiles and $[-3.5, +3.5]$-clipped Gaussian quantiles for neural layers.
 
 ---
 
-## 3. Worked Numerical Verification
+## 3. Worked Numerical Verification & Exercise
 
 Given a midfielder (`MID`, height `178 cm`, weight `72 kg`) observed over $m = 45.0\text{ min}$ with `passes_total=30`, `passes_key=2`, `shots_total=2`, `shots_on=1`, `goals_total=0`, `assists=1`, `dribbles_attempts=0`, `tackles_total=2`, `tackles_interceptions=1`, `tackles_blocks=0`:
 
 1. $\text{BMI} = 72 / (1.78)^2 = 22.7244\text{ kg/m}^2$.
 2. Per-90 factor $= 90.0 / 45.0 = 2.0$, yielding `passes_total_per90 = 60.0` and `goals_assists_per90 = 2.0` (pure assists).
-3. `playmaking_to_shooting_ratio` $= 2 / (2 + 2) = 0.5000$.
+3. `playmaking_to_shooting_ratio` $= 2 / (2 + 2) = 0.5000$ (fixed consistently across CSV and video paths in `CASE-006`).
 4. `shot_on_target_pct` $= 100 \times (1 / 2) = 50.0\%$.
-5. `dribble_success_pct`: denominator `dribbles_attempts = 0`, preserved as `None` / `NaN` for `PositionGroupImputer`.
+5. `dribble_success_pct`: denominator `dribbles_attempts = 0`, preserved strictly as `None` / `NaN` for `PositionGroupImputer`.
 6. $D_{\text{sum}} = 3$, $A_{\text{tot}} = 30 + 2 + 0 + 3 = 35$, yielding `passing_volume_share_pct` $= 100 \times (30 / 35) = 85.7143\%$.
+
+> **Exercise (Data Hygiene Verification):** Run `python -m pytest backend/tests/test_new_galacticos_api.py -k "goals_assists" -v` from `W:\Football Project\New Galacticos` and inspect how `custom_eval.py` handles an outfield player row with `shots_total = 0` and `passes_key = 0`.

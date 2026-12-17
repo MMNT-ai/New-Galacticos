@@ -63,4 +63,4 @@ Run the pitch calibration tests and full 25-test regression suite:
   pitch-replay/tests/extract/test_auto_pitch.py -v
 ```
 
-Inspect `backend/app/services/pitch_calib.py` and compare `fit_homography()` (LOOCV `<= 3.5 m` gate) with `compute_chunk_metric_kinematics()` (3-point median, centered rolling mean, `0.04 m` stationary deadband, and `0.28 s` chord speed). Review `CASE-002` in [../11-governance/engineering-case-studies.md](../11-governance/engineering-case-studies.md) to see the measured impact on the 30-second Bundesliga clip `08fd33_0.mp4`.
+Inspect `backend/app/services/pitch_calib.py` and compare `fit_homography()` (LOOCV `<= 2.8 m` gate) with `compute_chunk_metric_kinematics()` (3-point median, centered rolling mean, `0.04 m` stationary deadband, and `0.28 s` chord speed). Review `CASE-002` in [../11-governance/engineering-case-studies.md](../11-governance/engineering-case-studies.md) to see the measured impact on the 30-second Bundesliga clip `08fd33_0.mp4`.
