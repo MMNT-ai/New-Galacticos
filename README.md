@@ -104,7 +104,7 @@ Engineered for sporting directors and coaches who want grounded, instant answers
 | :--- | :--- | :--- |
 | **83-Page Engineering Monograph (PDF)** | [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf) | Complete O'Reilly-style technical book covering ML/DL math, CV geometry, Agent/RAG architecture, live screenshots & engineering postmortems |
 | **Full Engineering Docs & OpenAPI 3.1** | [`docs/index.md`](docs/index.md) · [`openapi.yaml`](docs/04-api/openapi.yaml) | 12 structured arc42/engineering sections, STRIDE threat model, 41-feature MNAR specification & 31 REST API schemas |
-| **ML / DL Training Notebooks** | [`ML Project/`](ML%20Project/) | Canonical `Data_Preprocessing`, `Tactical_Role_Classifier`, `Playing_Style_Matching`, and `U23_Breakout_Detector` notebooks + PyTorch `dl_models.py` & `preprocessing.py` |
+| **ML / DL Training Notebooks** | [`ML Project/notebooks/`](ML%20Project/notebooks/) | Ordered `01_Data_Preprocessing` → `04_U23_Breakout_Detector` notebooks + PyTorch `src/dl_models.py` & `src/preprocessing.py` ([Module Guide](ML%20Project/README.md)) |
 | **Product Storytelling Pitch Deck** | [`presentation/New_Galacticos_DEPI_Story.pptx`](presentation/New_Galacticos_DEPI_Story.pptx) | 14-slide editable Light Mode product deck with native transitions, 84 interactive chapter links & 1-click stealth platform launcher ([Presenter Script](presentation/PRESENTATION_DEFENSE_SCRIPT_EG_AR.md)) |
 
 <div align="center">
@@ -123,9 +123,9 @@ New Galacticos/
 ├── .env.example                    # Secret-safe environment template (LiteLLM / NVIDIA NIM + ports 8010/3010)
 ├── LICENSE                         # MIT License
 ├── requirements.txt                # Unified Python dependencies (ML, DL, CV, LiteLLM, FastAPI)
-├── backend/                        # FastAPI service (31 endpoints), ML/CV/Agent/RAG engines & 18 integration tests
+├── backend/                        # Modular FastAPI service: core/, 5 domain routers/, schemas/, services/agent/ & 18 tests
 ├── frontend/                       # Next.js 15 App Router UI (/, /players, /agent, /studio, /analyze)
-├── ML Project/                     # 4 training notebooks, src/ (preprocessing, dl_models, inference) & model artifacts
+├── ML Project/                     # notebooks/ (01..04), src/ (preprocessing, dl_models, inference), scripts/ & artifacts/
 ├── pitch-replay/                   # Tracking, 32-KP homography, 41-col feature builder & 5 unit tests
 ├── pipeline/                       # Multi-key API-Football data collector across 36 domestic leagues
 ├── data/                           # Dual scouting datasets & calibrated sample match clip
