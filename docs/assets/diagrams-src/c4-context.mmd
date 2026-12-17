@@ -1,0 +1,13 @@
+flowchart LR
+    Scout["Scout / Analyst / Student"]
+    Platform["New Galacticos Platform\n(Next.js 15 + FastAPI + CPU ML + GPU CV)"]
+    Datasets[("Local Curated Datasets\nAPI FB 7,033 + NextGen 17,724")]
+    Videos[("Match Broadcast Clips\nMP4 / H.264")]
+    LLM["External LLM Providers (Optional)\nGemini / Groq / NVIDIA NIM / OpenRouter / Ollama"]
+    Web["Public Sports Endpoints (Optional)\nESPN Soccer API / Wikipedia"]
+
+    Scout -->|"Web UI (HTTPS/HTTP :3010)"| Platform
+    Platform -->|"Read CSV & Job Artifacts"| Datasets
+    Platform -->|"Ingest Video & Render H.264"| Videos
+    Platform -.->|"LiteLLM Tool Calls (HTTPS)"| LLM
+    Platform -.->|"Live Stat Verification (HTTPS)"| Web

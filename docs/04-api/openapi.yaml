@@ -1,0 +1,3272 @@
+openapi: 3.1.0
+info:
+  title: New Galácticos — AI Football Scouting Platform
+  description: Unified FastAPI backend powered by our 3 ML/DL models, 17,730-row dataset,
+    Pitch-Replay GPU CV, and pluggable AI API.
+  version: 2.0.0
+paths:
+  /api/health:
+    get:
+      summary: Health Check
+      operationId: health_check_api_health_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Health Check Api Health Get
+  /api/settings/api-key:
+    get:
+      summary: Get Api Key Status
+      operationId: get_api_key_status_api_settings_api_key_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyStatusResponse'
+    put:
+      summary: Update Api Key
+      operationId: update_api_key_api_settings_api_key_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ApiKeyUpdateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ApiKeyStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/settings/ai-config:
+    get:
+      summary: Get Ai Config
+      operationId: get_ai_config_api_settings_ai_config_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiConfigStatusResponse'
+    put:
+      summary: Update Ai Config
+      operationId: update_ai_config_api_settings_ai_config_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiConfigUpdateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiConfigStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/settings/ai-config/test:
+    post:
+      summary: Test Ai Config
+      operationId: test_ai_config_api_settings_ai_config_test_post
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiConfigStatusResponse'
+  /api/settings/ai-config/models:
+    post:
+      summary: List Ai Models
+      operationId: list_ai_models_api_settings_ai_config_models_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AiModelsListRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AiModelsListResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/settings/hardware:
+    get:
+      summary: Get Hardware Profile
+      operationId: get_hardware_profile_api_settings_hardware_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HardwareProfileStatusResponse'
+    put:
+      summary: Update Hardware Profile
+      operationId: update_hardware_profile_api_settings_hardware_put
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/HardwareProfileUpdateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HardwareProfileStatusResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/custom/evaluate:
+    post:
+      summary: Custom Evaluate Player
+      operationId: custom_evaluate_player_api_custom_evaluate_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CustomPlayerEvaluateRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FullPlayerReport'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/custom/upload-csv:
+    post:
+      summary: Custom Upload Csv
+      operationId: custom_upload_csv_api_custom_upload_csv_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_custom_upload_csv_api_custom_upload_csv_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CustomCsvUploadResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/custom/template-csv:
+    get:
+      summary: Custom Template Csv
+      operationId: custom_template_csv_api_custom_template_csv_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+  /api/dataset/stats:
+    get:
+      summary: Dataset Stats
+      operationId: dataset_stats_api_dataset_stats_get
+      parameters:
+      - name: dataset
+        in: query
+        required: false
+        schema:
+          enum:
+          - api_football
+          - nextgen
+          type: string
+          default: api_football
+          title: Dataset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/DatasetStats'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/players/filters:
+    get:
+      summary: Player Filters
+      operationId: player_filters_api_players_filters_get
+      parameters:
+      - name: dataset
+        in: query
+        required: false
+        schema:
+          enum:
+          - api_football
+          - nextgen
+          type: string
+          default: api_football
+          title: Dataset
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FilterOptions'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/players/search:
+    get:
+      summary: Search Players
+      operationId: search_players_api_players_search_get
+      parameters:
+      - name: q
+        in: query
+        required: false
+        schema:
+          type: string
+          maxLength: 120
+          default: ''
+          title: Q
+      - name: dataset
+        in: query
+        required: false
+        schema:
+          enum:
+          - api_football
+          - nextgen
+          type: string
+          default: api_football
+          title: Dataset
+      - name: position_group
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Position Group
+      - name: league
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: League
+      - name: country
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country
+      - name: tactical_role
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tactical Role
+      - name: foot
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Foot
+      - name: team
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Team
+      - name: min_minutes
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 5000
+          minimum: 0
+          default: 0
+          title: Min Minutes
+      - name: min_rating
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 10.0
+            minimum: 0.0
+          - type: 'null'
+          title: Min Rating
+      - name: min_age
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 50
+            minimum: 14
+          - type: 'null'
+          title: Min Age
+      - name: max_age
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 50
+            minimum: 14
+          - type: 'null'
+          title: Max Age
+      - name: max_value_eur
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            minimum: 0
+          - type: 'null'
+          title: Max Value Eur
+      - name: sort_by
+        in: query
+        required: false
+        schema:
+          type: string
+          default: relevance
+          title: Sort By
+      - name: sort_dir
+        in: query
+        required: false
+        schema:
+          type: string
+          default: desc
+          title: Sort Dir
+      - name: page
+        in: query
+        required: false
+        schema:
+          type: integer
+          minimum: 1
+          default: 1
+          title: Page
+      - name: page_size
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 100
+          minimum: 1
+          default: 24
+          title: Page Size
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerSearchResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/players/similar:
+    post:
+      summary: Find Similar Players Post
+      operationId: find_similar_players_post_api_players_similar_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/SimilarPlayersRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimilarPlayersResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/players/compare:
+    post:
+      summary: Compare Players Endpoint
+      operationId: compare_players_endpoint_api_players_compare_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ComparePlayersRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ComparePlayersResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/players/{player_id}:
+    get:
+      summary: Get Player Report
+      operationId: get_player_report_api_players__player_id__get
+      parameters:
+      - name: player_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Player Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/FullPlayerReport'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/players/{player_id}/similar:
+    get:
+      summary: Find Similar Players Get
+      operationId: find_similar_players_get_api_players__player_id__similar_get
+      parameters:
+      - name: player_id
+        in: path
+        required: true
+        schema:
+          type: integer
+          title: Player Id
+      - name: dataset
+        in: query
+        required: false
+        schema:
+          type: string
+          default: all
+          title: Dataset
+      - name: league
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: League
+      - name: country
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country
+      - name: position_group
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Position Group
+      - name: tactical_role
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Tactical Role
+      - name: min_age
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 50
+            minimum: 14
+          - type: 'null'
+          title: Min Age
+      - name: max_age
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: integer
+            maximum: 50
+            minimum: 14
+          - type: 'null'
+          title: Max Age
+      - name: max_value_eur
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            minimum: 0
+          - type: 'null'
+          title: Max Value Eur
+      - name: min_minutes
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 5000
+          minimum: 0
+          default: 0
+          title: Min Minutes
+      - name: min_rating
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: number
+            maximum: 10.0
+            minimum: 0.0
+          - type: 'null'
+          title: Min Rating
+      - name: same_position_only
+        in: query
+        required: false
+        schema:
+          type: boolean
+          default: true
+          title: Same Position Only
+      - name: limit
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 50
+          minimum: 1
+          default: 12
+          title: Limit
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/SimilarPlayersResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/agent/chat:
+    post:
+      summary: Agent Chat Endpoint
+      operationId: agent_chat_endpoint_api_agent_chat_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AgentChatRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AgentChatResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scout/budget-xi:
+    get:
+      summary: Get Budget Xi
+      operationId: get_budget_xi_api_scout_budget_xi_get
+      parameters:
+      - name: formation
+        in: query
+        required: false
+        schema:
+          type: string
+          default: 4-3-3
+          title: Formation
+      - name: budget_eur
+        in: query
+        required: false
+        schema:
+          type: number
+          maximum: 300000000.0
+          minimum: 5000000.0
+          default: 50000000.0
+          title: Budget Eur
+      - name: max_age
+        in: query
+        required: false
+        schema:
+          type: integer
+          maximum: 38
+          minimum: 18
+          default: 25
+          title: Max Age
+      - name: league
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: League
+      - name: country
+        in: query
+        required: false
+        schema:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/BudgetXIResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scout/analyst:
+    post:
+      summary: Scout Analyst Report
+      operationId: scout_analyst_report_api_scout_analyst_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AnalystReportRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AnalystReportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/scout/ask:
+    post:
+      summary: Scout Ask Player
+      operationId: scout_ask_player_api_scout_ask_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/PlayerAskRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PlayerAskResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/lookup/gemini:
+    post:
+      summary: Gemini Web Lookup
+      operationId: gemini_web_lookup_api_lookup_gemini_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/GeminiLookupRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/GeminiLookupResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/video/sample-presets:
+    get:
+      summary: Video Sample Presets
+      operationId: video_sample_presets_api_video_sample_presets_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Video Sample Presets Api Video Sample Presets Get
+  /api/video/ab-benchmark:
+    post:
+      summary: Video Ab Benchmark Path
+      operationId: video_ab_benchmark_path_api_video_ab_benchmark_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VideoAbBenchmarkRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Video Ab Benchmark Path Api Video Ab Benchmark Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/video/ab-benchmark-upload:
+    post:
+      summary: Video Ab Benchmark Upload
+      operationId: video_ab_benchmark_upload_api_video_ab_benchmark_upload_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_video_ab_benchmark_upload_api_video_ab_benchmark_upload_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                additionalProperties: true
+                type: object
+                title: Response Video Ab Benchmark Upload Api Video Ab Benchmark Upload
+                  Post
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/video/analyze-path:
+    post:
+      summary: Analyze Local Video Path
+      operationId: analyze_local_video_path_api_video_analyze_path_post
+      requestBody:
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/VideoAnalyzePathRequest'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoJobStatus'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/video/analyze-upload:
+    post:
+      summary: Analyze Uploaded Video
+      operationId: analyze_uploaded_video_api_video_analyze_upload_post
+      requestBody:
+        content:
+          multipart/form-data:
+            schema:
+              $ref: '#/components/schemas/Body_analyze_uploaded_video_api_video_analyze_upload_post'
+        required: true
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoJobStatus'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/jobs:
+    get:
+      summary: List Video Jobs
+      operationId: list_video_jobs_api_jobs_get
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                items:
+                  $ref: '#/components/schemas/VideoJobStatus'
+                type: array
+                title: Response List Video Jobs Api Jobs Get
+  /api/jobs/{job_id}:
+    get:
+      summary: Get Video Job
+      operationId: get_video_job_api_jobs__job_id__get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoJobStatus'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/jobs/{job_id}/select-track:
+    post:
+      summary: Select Target Track
+      operationId: select_target_track_api_jobs__job_id__select_track_post
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TrackSelectRequest'
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoJobStatus'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/jobs/{job_id}/report:
+    get:
+      summary: Get Video Report
+      operationId: get_video_report_api_jobs__job_id__report_get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/VideoReportResponse'
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+  /api/jobs/{job_id}/assets/{asset_name}:
+    get:
+      summary: Get Video Job Asset
+      operationId: get_video_job_asset_api_jobs__job_id__assets__asset_name__get
+      parameters:
+      - name: job_id
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Job Id
+      - name: asset_name
+        in: path
+        required: true
+        schema:
+          type: string
+          title: Asset Name
+      responses:
+        '200':
+          description: Successful Response
+          content:
+            application/json:
+              schema: {}
+        '422':
+          description: Validation Error
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/HTTPValidationError'
+components:
+  schemas:
+    AgentChatMessage:
+      properties:
+        role:
+          type: string
+          enum:
+          - user
+          - assistant
+          title: Role
+        content:
+          type: string
+          maxLength: 4000
+          minLength: 1
+          title: Content
+      type: object
+      required:
+      - role
+      - content
+      title: AgentChatMessage
+    AgentChatRequest:
+      properties:
+        messages:
+          items:
+            $ref: '#/components/schemas/AgentChatMessage'
+          type: array
+          maxItems: 30
+          minItems: 1
+          title: Messages
+        lang:
+          type: string
+          enum:
+          - en
+          - ar
+          title: Lang
+          default: en
+        active_player_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Active Player Id
+        active_dataset:
+          type: string
+          enum:
+          - api_football
+          - nextgen
+          title: Active Dataset
+          default: api_football
+        max_tool_rounds:
+          type: integer
+          maximum: 6.0
+          minimum: 1.0
+          title: Max Tool Rounds
+          default: 4
+      type: object
+      required:
+      - messages
+      title: AgentChatRequest
+    AgentChatResponse:
+      properties:
+        reply:
+          type: string
+          title: Reply
+        provider_used:
+          type: string
+          title: Provider Used
+        tools_called:
+          items:
+            $ref: '#/components/schemas/AgentToolTrace'
+          type: array
+          title: Tools Called
+        recommended_players:
+          items:
+            $ref: '#/components/schemas/PlayerSummary'
+          type: array
+          title: Recommended Players
+        similar_results:
+          items:
+            $ref: '#/components/schemas/StyleTwinItem'
+          type: array
+          title: Similar Results
+        comparison:
+          anyOf:
+          - $ref: '#/components/schemas/ComparePlayersResponse'
+          - type: 'null'
+        rag_sources:
+          items:
+            type: string
+          type: array
+          title: Rag Sources
+        suggested_followups:
+          items:
+            type: string
+          type: array
+          title: Suggested Followups
+      type: object
+      required:
+      - reply
+      - provider_used
+      title: AgentChatResponse
+    AgentToolTrace:
+      properties:
+        tool:
+          type: string
+          title: Tool
+        arguments:
+          additionalProperties: true
+          type: object
+          title: Arguments
+        summary:
+          type: string
+          title: Summary
+      type: object
+      required:
+      - tool
+      - summary
+      title: AgentToolTrace
+    AiConfigStatusResponse:
+      properties:
+        configured:
+          type: boolean
+          title: Configured
+        provider:
+          type: string
+          enum:
+          - gemini
+          - openai_compatible
+          - none
+          title: Provider
+        masked_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Masked Key
+        base_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Base Url
+        model_name:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Model Name
+        source:
+          type: string
+          enum:
+          - env
+          - ui_session
+          - none
+          title: Source
+        verified:
+          anyOf:
+          - type: boolean
+          - type: 'null'
+          title: Verified
+        verify_message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Verify Message
+        available_models:
+          items:
+            type: string
+          type: array
+          title: Available Models
+      type: object
+      required:
+      - configured
+      - provider
+      - source
+      title: AiConfigStatusResponse
+    AiConfigUpdateRequest:
+      properties:
+        provider:
+          type: string
+          enum:
+          - gemini
+          - openai_compatible
+          - none
+          title: Provider
+          default: gemini
+        api_key:
+          anyOf:
+          - type: string
+            maxLength: 320
+          - type: 'null'
+          title: Api Key
+        base_url:
+          anyOf:
+          - type: string
+            maxLength: 240
+          - type: 'null'
+          title: Base Url
+        model_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Model Name
+        verify:
+          type: boolean
+          title: Verify
+          default: true
+      type: object
+      title: AiConfigUpdateRequest
+    AiModelsListRequest:
+      properties:
+        provider:
+          anyOf:
+          - type: string
+            enum:
+            - gemini
+            - openai_compatible
+            - none
+          - type: 'null'
+          title: Provider
+        api_key:
+          anyOf:
+          - type: string
+            maxLength: 320
+          - type: 'null'
+          title: Api Key
+        base_url:
+          anyOf:
+          - type: string
+            maxLength: 240
+          - type: 'null'
+          title: Base Url
+      type: object
+      title: AiModelsListRequest
+    AiModelsListResponse:
+      properties:
+        provider:
+          type: string
+          enum:
+          - gemini
+          - openai_compatible
+          - none
+          title: Provider
+        models:
+          items:
+            type: string
+          type: array
+          title: Models
+        fetched_live:
+          type: boolean
+          title: Fetched Live
+          default: false
+        error:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error
+      type: object
+      required:
+      - provider
+      title: AiModelsListResponse
+    AllModelsReport:
+      properties:
+        tactical_role:
+          $ref: '#/components/schemas/TacticalRoleOutput'
+        style_matching:
+          $ref: '#/components/schemas/StyleMatchingOutput'
+        u23_breakout:
+          $ref: '#/components/schemas/BreakoutOutput'
+        decision:
+          $ref: '#/components/schemas/DecisionOutput'
+      type: object
+      required:
+      - tactical_role
+      - style_matching
+      - u23_breakout
+      - decision
+      title: AllModelsReport
+    AnalystReportRequest:
+      properties:
+        player_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Player Id
+        report_snapshot:
+          anyOf:
+          - $ref: '#/components/schemas/FullPlayerReport'
+          - type: 'null'
+        mode:
+          type: string
+          enum:
+          - blueprint
+          - twin
+          - bargain
+          - redflag
+          title: Mode
+          default: blueprint
+        lang:
+          type: string
+          enum:
+          - en
+          - ar
+          title: Lang
+          default: en
+      type: object
+      title: AnalystReportRequest
+    AnalystReportResponse:
+      properties:
+        mode:
+          type: string
+          enum:
+          - blueprint
+          - twin
+          - bargain
+          - redflag
+          title: Mode
+        lang:
+          type: string
+          enum:
+          - en
+          - ar
+          title: Lang
+        provider_used:
+          type: string
+          title: Provider Used
+        text:
+          type: string
+          title: Text
+      type: object
+      required:
+      - mode
+      - lang
+      - provider_used
+      - text
+      title: AnalystReportResponse
+    ApiKeyStatusResponse:
+      properties:
+        configured:
+          type: boolean
+          title: Configured
+        masked_key:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Masked Key
+        source:
+          type: string
+          enum:
+          - env
+          - ui_session
+          - none
+          title: Source
+      type: object
+      required:
+      - configured
+      - source
+      title: ApiKeyStatusResponse
+    ApiKeyUpdateRequest:
+      properties:
+        gemini_api_key:
+          anyOf:
+          - type: string
+            maxLength: 256
+          - type: 'null'
+          title: Gemini Api Key
+      type: object
+      title: ApiKeyUpdateRequest
+    Body_analyze_uploaded_video_api_video_analyze_upload_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+        player_name:
+          type: string
+          title: Player Name
+        position_group:
+          type: string
+          enum:
+          - DEF
+          - MID
+          - FWD
+          title: Position Group
+        player_age:
+          type: number
+          maximum: 45.0
+          minimum: 14.0
+          title: Player Age
+        height_cm:
+          type: number
+          maximum: 225.0
+          minimum: 140.0
+          title: Height Cm
+          default: 178.0
+        weight_kg:
+          type: number
+          maximum: 130.0
+          minimum: 45.0
+          title: Weight Kg
+          default: 72.0
+        league_power_rating:
+          type: number
+          maximum: 100.0
+          minimum: 40.0
+          title: League Power Rating
+          default: 75.0
+        use_vlm:
+          type: boolean
+          title: Use Vlm
+          default: false
+      type: object
+      required:
+      - file
+      - player_name
+      - position_group
+      - player_age
+      title: Body_analyze_uploaded_video_api_video_analyze_upload_post
+    Body_custom_upload_csv_api_custom_upload_csv_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+      type: object
+      required:
+      - file
+      title: Body_custom_upload_csv_api_custom_upload_csv_post
+    Body_video_ab_benchmark_upload_api_video_ab_benchmark_upload_post:
+      properties:
+        file:
+          type: string
+          format: binary
+          contentMediaType: application/octet-stream
+          title: File
+        n_samples:
+          type: integer
+          maximum: 24.0
+          minimum: 3.0
+          title: N Samples
+          default: 10
+      type: object
+      required:
+      - file
+      title: Body_video_ab_benchmark_upload_api_video_ab_benchmark_upload_post
+    BreakoutOutput:
+      properties:
+        breakout_prob_pct:
+          type: number
+          title: Breakout Prob Pct
+        power_adjusted_score:
+          type: number
+          title: Power Adjusted Score
+        x_rating:
+          type: number
+          title: X Rating
+        usage_blind_prob_pct:
+          type: number
+          title: Usage Blind Prob Pct
+        senior_q80_cutoff:
+          type: number
+          title: Senior Q80 Cutoff
+        optimal_threshold_pct:
+          type: number
+          title: Optimal Threshold Pct
+        cohort_note:
+          type: string
+          title: Cohort Note
+        top_drivers:
+          items:
+            type: string
+          type: array
+          title: Top Drivers
+      type: object
+      required:
+      - breakout_prob_pct
+      - power_adjusted_score
+      - x_rating
+      - usage_blind_prob_pct
+      - senior_q80_cutoff
+      - optimal_threshold_pct
+      - cohort_note
+      - top_drivers
+      title: BreakoutOutput
+    BudgetXIResponse:
+      properties:
+        formation:
+          type: string
+          title: Formation
+        max_age:
+          type: integer
+          title: Max Age
+        budget_eur:
+          type: number
+          title: Budget Eur
+        total_spent_eur:
+          type: number
+          title: Total Spent Eur
+        remaining_eur:
+          type: number
+          title: Remaining Eur
+        avg_rating:
+          type: number
+          title: Avg Rating
+        slots:
+          items:
+            $ref: '#/components/schemas/BudgetXISlot'
+          type: array
+          title: Slots
+      type: object
+      required:
+      - formation
+      - max_age
+      - budget_eur
+      - total_spent_eur
+      - remaining_eur
+      - avg_rating
+      - slots
+      title: BudgetXIResponse
+    BudgetXISlot:
+      properties:
+        slot:
+          type: string
+          title: Slot
+        line_role:
+          type: string
+          title: Line Role
+        player:
+          $ref: '#/components/schemas/PlayerSummary'
+      type: object
+      required:
+      - slot
+      - line_role
+      - player
+      title: BudgetXISlot
+    ComparePlayerEntry:
+      properties:
+        player:
+          $ref: '#/components/schemas/PlayerSummary'
+        primary_role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Primary Role
+        secondary_role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Secondary Role
+        x_rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: X Rating
+        breakout_prob_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Breakout Prob Pct
+        decision_score:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Decision Score
+        recommendation:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Recommendation
+        stats:
+          additionalProperties:
+            anyOf:
+            - type: number
+            - type: 'null'
+          type: object
+          title: Stats
+        percentiles:
+          additionalProperties:
+            anyOf:
+            - type: number
+            - type: 'null'
+          type: object
+          title: Percentiles
+        value_verdict:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Value Verdict
+      type: object
+      required:
+      - player
+      title: ComparePlayerEntry
+    ComparePlayersRequest:
+      properties:
+        player_ids:
+          items:
+            type: integer
+          type: array
+          maxItems: 4
+          minItems: 2
+          title: Player Ids
+      type: object
+      required:
+      - player_ids
+      title: ComparePlayersRequest
+    ComparePlayersResponse:
+      properties:
+        players:
+          items:
+            $ref: '#/components/schemas/ComparePlayerEntry'
+          type: array
+          title: Players
+        metric_keys:
+          items:
+            additionalProperties:
+              type: string
+            type: object
+          type: array
+          title: Metric Keys
+        summary_notes:
+          items:
+            type: string
+          type: array
+          title: Summary Notes
+      type: object
+      required:
+      - players
+      title: ComparePlayersResponse
+    CustomCsvUploadResponse:
+      properties:
+        total_rows:
+          type: integer
+          title: Total Rows
+        evaluated_count:
+          type: integer
+          title: Evaluated Count
+        skipped_count:
+          type: integer
+          title: Skipped Count
+        warnings:
+          items:
+            type: string
+          type: array
+          title: Warnings
+        reports:
+          items: {}
+          type: array
+          title: Reports
+      type: object
+      required:
+      - total_rows
+      - evaluated_count
+      - skipped_count
+      title: CustomCsvUploadResponse
+    CustomPlayerEvaluateRequest:
+      properties:
+        player_name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Player Name
+        position_group:
+          type: string
+          enum:
+          - DEF
+          - MID
+          - FWD
+          title: Position Group
+        age:
+          type: number
+          maximum: 45.0
+          minimum: 14.0
+          title: Age
+          default: 22.0
+        team:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Team
+          default: Custom Club
+        league:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: League
+          default: Custom Input
+        height_cm:
+          anyOf:
+          - type: number
+            maximum: 225.0
+            minimum: 140.0
+          - type: 'null'
+          title: Height Cm
+        weight_kg:
+          anyOf:
+          - type: number
+            maximum: 130.0
+            minimum: 45.0
+          - type: 'null'
+          title: Weight Kg
+        league_power_rating:
+          type: number
+          maximum: 100.0
+          minimum: 40.0
+          title: League Power Rating
+          default: 78.0
+        minutes:
+          anyOf:
+          - type: integer
+            maximum: 6000.0
+            minimum: 0.0
+          - type: 'null'
+          title: Minutes
+          default: 900
+        market_value_eur:
+          anyOf:
+          - type: number
+            minimum: 0.0
+          - type: 'null'
+          title: Market Value Eur
+        stats:
+          additionalProperties:
+            anyOf:
+            - type: number
+            - type: 'null'
+          type: object
+          title: Stats
+      type: object
+      required:
+      - player_name
+      - position_group
+      title: CustomPlayerEvaluateRequest
+    DatasetStats:
+      properties:
+        total_rows:
+          type: integer
+          title: Total Rows
+        unique_players:
+          type: integer
+          title: Unique Players
+        league_count:
+          type: integer
+          title: League Count
+        countries_count:
+          type: integer
+          title: Countries Count
+        position_counts:
+          additionalProperties:
+            type: integer
+          type: object
+          title: Position Counts
+        ml_gallery_players:
+          type: integer
+          title: Ml Gallery Players
+        ml_gallery_leagues:
+          type: integer
+          title: Ml Gallery Leagues
+        last_loaded_utc:
+          type: string
+          title: Last Loaded Utc
+        dataset_file:
+          type: string
+          title: Dataset File
+      type: object
+      required:
+      - total_rows
+      - unique_players
+      - league_count
+      - countries_count
+      - position_counts
+      - ml_gallery_players
+      - ml_gallery_leagues
+      - last_loaded_utc
+      - dataset_file
+      title: DatasetStats
+    DecisionOutput:
+      properties:
+        decision_score:
+          type: number
+          title: Decision Score
+        recommendation:
+          type: string
+          enum:
+          - Strong Fit
+          - Monitor
+          - Pass
+          title: Recommendation
+        sample_confidence_pct:
+          type: number
+          title: Sample Confidence Pct
+        tactical_fit_score:
+          type: number
+          title: Tactical Fit Score
+        upside_score:
+          type: number
+          title: Upside Score
+        physical_telemetry_score:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Physical Telemetry Score
+        strengths:
+          items:
+            type: string
+          type: array
+          title: Strengths
+        concerns:
+          items:
+            type: string
+          type: array
+          title: Concerns
+        disclaimer:
+          type: string
+          title: Disclaimer
+      type: object
+      required:
+      - decision_score
+      - recommendation
+      - sample_confidence_pct
+      - tactical_fit_score
+      - upside_score
+      - strengths
+      - concerns
+      - disclaimer
+      title: DecisionOutput
+    DevelopmentMoveOut:
+      properties:
+        target_role:
+          type: string
+          title: Target Role
+        fit_pct:
+          type: number
+          title: Fit Pct
+        lacks:
+          items:
+            type: string
+          type: array
+          title: Lacks
+        already_has:
+          items:
+            type: string
+          type: array
+          title: Already Has
+        work_on_line:
+          type: string
+          title: Work On Line
+      type: object
+      required:
+      - target_role
+      - fit_pct
+      - lacks
+      - already_has
+      - work_on_line
+      title: DevelopmentMoveOut
+    FeatureFieldProvenance:
+      properties:
+        name:
+          type: string
+          title: Name
+        value:
+          anyOf:
+          - type: number
+          - type: string
+          - type: 'null'
+          title: Value
+        provenance:
+          type: string
+          enum:
+          - observed
+          - derived
+          - unavailable_imputed
+          title: Provenance
+        note:
+          type: string
+          title: Note
+      type: object
+      required:
+      - name
+      - provenance
+      - note
+      title: FeatureFieldProvenance
+    FilterOptions:
+      properties:
+        leagues:
+          items:
+            type: string
+          type: array
+          title: Leagues
+        countries:
+          items:
+            type: string
+          type: array
+          title: Countries
+        positions:
+          items:
+            type: string
+          type: array
+          title: Positions
+        position_groups:
+          items:
+            type: string
+          type: array
+          title: Position Groups
+        tactical_roles:
+          items:
+            type: string
+          type: array
+          title: Tactical Roles
+      type: object
+      required:
+      - leagues
+      - countries
+      - positions
+      - position_groups
+      title: FilterOptions
+    FullPlayerReport:
+      properties:
+        report_id:
+          type: string
+          title: Report Id
+        generated_at_utc:
+          type: string
+          title: Generated At Utc
+        data_source:
+          type: string
+          enum:
+          - local_csv
+          - api_football
+          - gemini_web_lookup
+          - cv_video_extraction
+          - custom_input
+          title: Data Source
+        source_label:
+          type: string
+          title: Source Label
+        source_citations:
+          items:
+            $ref: '#/components/schemas/SourceCitation'
+          type: array
+          title: Source Citations
+        player:
+          $ref: '#/components/schemas/PlayerSummary'
+        ml_supported:
+          type: boolean
+          title: Ml Supported
+        ml_unsupported_reason:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Ml Unsupported Reason
+        current_season_stats:
+          additionalProperties: true
+          type: object
+          title: Current Season Stats
+        cohort_percentiles:
+          additionalProperties:
+            anyOf:
+            - type: number
+            - type: 'null'
+          type: object
+          title: Cohort Percentiles
+        ml_feature_vector_41:
+          additionalProperties:
+            anyOf:
+            - type: number
+            - type: string
+            - type: 'null'
+          type: object
+          title: Ml Feature Vector 41
+        feature_provenance:
+          items:
+            $ref: '#/components/schemas/FeatureFieldProvenance'
+          type: array
+          title: Feature Provenance
+        models:
+          anyOf:
+          - $ref: '#/components/schemas/AllModelsReport'
+          - type: 'null'
+        extras:
+          anyOf:
+          - $ref: '#/components/schemas/ScoutingExtras'
+          - type: 'null'
+        limitations:
+          items:
+            type: string
+          type: array
+          title: Limitations
+      type: object
+      required:
+      - report_id
+      - generated_at_utc
+      - data_source
+      - source_label
+      - player
+      - ml_supported
+      - current_season_stats
+      - ml_feature_vector_41
+      - feature_provenance
+      title: FullPlayerReport
+    GeminiLookupRequest:
+      properties:
+        player_name:
+          type: string
+          maxLength: 120
+          minLength: 2
+          title: Player Name
+        club_hint:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Club Hint
+        position_hint:
+          anyOf:
+          - type: string
+            enum:
+            - DEF
+            - MID
+            - FWD
+          - type: 'null'
+          title: Position Hint
+      type: object
+      required:
+      - player_name
+      title: GeminiLookupRequest
+    GeminiLookupResponse:
+      properties:
+        status:
+          type: string
+          enum:
+          - found
+          - data_not_available
+          - not_configured
+          - error
+          title: Status
+        query:
+          type: string
+          title: Query
+        message:
+          type: string
+          title: Message
+        sources:
+          items:
+            $ref: '#/components/schemas/SourceCitation'
+          type: array
+          title: Sources
+        report:
+          anyOf:
+          - $ref: '#/components/schemas/FullPlayerReport'
+          - type: 'null'
+      type: object
+      required:
+      - status
+      - query
+      - message
+      title: GeminiLookupResponse
+    HTTPValidationError:
+      properties:
+        detail:
+          items:
+            $ref: '#/components/schemas/ValidationError'
+          type: array
+          title: Detail
+      type: object
+      title: HTTPValidationError
+    HardwareProfileStatusResponse:
+      properties:
+        profile_mode:
+          type: string
+          enum:
+          - auto
+          - low
+          - medium
+          - high
+          title: Profile Mode
+        resolved_tier:
+          type: string
+          enum:
+          - low
+          - medium
+          - high
+          title: Resolved Tier
+        detector_backend:
+          type: string
+          enum:
+          - rfdetr
+          - yolo
+          title: Detector Backend
+          default: rfdetr
+        tier_reason:
+          type: string
+          title: Tier Reason
+        hardware:
+          additionalProperties: true
+          type: object
+          title: Hardware
+        cv_plan:
+          additionalProperties: true
+          type: object
+          title: Cv Plan
+      type: object
+      required:
+      - profile_mode
+      - resolved_tier
+      - tier_reason
+      - hardware
+      - cv_plan
+      title: HardwareProfileStatusResponse
+    HardwareProfileUpdateRequest:
+      properties:
+        profile_mode:
+          anyOf:
+          - type: string
+            enum:
+            - auto
+            - low
+            - medium
+            - high
+          - type: 'null'
+          title: Profile Mode
+        detector_backend:
+          anyOf:
+          - type: string
+            enum:
+            - rfdetr
+            - yolo
+          - type: 'null'
+          title: Detector Backend
+      type: object
+      title: HardwareProfileUpdateRequest
+    MarketValueModelOut:
+      properties:
+        output_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Output Pct
+        value_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value Pct
+        output_per_million:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Output Per Million
+        cheap_rank:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Cheap Rank
+        verdict:
+          type: string
+          enum:
+          - Bargain
+          - Fair Value
+          - Premium
+          - Unavailable
+          title: Verdict
+        peers_count:
+          type: integer
+          title: Peers Count
+          default: 0
+      type: object
+      required:
+      - verdict
+      title: MarketValueModelOut
+    MedianRowItem:
+      properties:
+        key:
+          type: string
+          title: Key
+        label:
+          type: string
+          title: Label
+        him:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Him
+        twin:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Twin
+        median:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Median
+        him_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Him Pct
+        twin_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Twin Pct
+      type: object
+      required:
+      - key
+      - label
+      title: MedianRowItem
+    MetricStrengthItem:
+      properties:
+        key:
+          type: string
+          title: Key
+        label:
+          type: string
+          title: Label
+        value:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Value
+        percentile:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Percentile
+      type: object
+      required:
+      - key
+      - label
+      title: MetricStrengthItem
+    PhysicalTelemetrySummary:
+      properties:
+        calibrated_pitch_metres:
+          type: boolean
+          title: Calibrated Pitch Metres
+        calibration_note:
+          type: string
+          title: Calibration Note
+        observed_duration_sec:
+          type: number
+          title: Observed Duration Sec
+        active_minutes:
+          type: number
+          title: Active Minutes
+        usable_frame_coverage_pct:
+          type: number
+          title: Usable Frame Coverage Pct
+        target_visibility_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Target Visibility Pct
+        calibration_valid_pct:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Calibration Valid Pct
+        top_speed_kmh:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Top Speed Kmh
+        distance_km:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Distance Km
+        distance_per90_km:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Distance Per90 Km
+        sprint_count_per90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Sprint Count Per90
+        heatmap_points_m:
+          items:
+            items:
+              type: number
+            type: array
+          type: array
+          title: Heatmap Points M
+      type: object
+      required:
+      - calibrated_pitch_metres
+      - calibration_note
+      - observed_duration_sec
+      - active_minutes
+      - usable_frame_coverage_pct
+      title: PhysicalTelemetrySummary
+    PlayerAskRequest:
+      properties:
+        player_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Player Id
+        report_snapshot:
+          anyOf:
+          - $ref: '#/components/schemas/FullPlayerReport'
+          - type: 'null'
+        question:
+          type: string
+          maxLength: 500
+          minLength: 1
+          title: Question
+        lang:
+          type: string
+          enum:
+          - en
+          - ar
+          title: Lang
+          default: en
+      type: object
+      required:
+      - question
+      title: PlayerAskRequest
+    PlayerAskResponse:
+      properties:
+        provider_used:
+          type: string
+          title: Provider Used
+        answer:
+          type: string
+          title: Answer
+      type: object
+      required:
+      - provider_used
+      - answer
+      title: PlayerAskResponse
+    PlayerSearchResponse:
+      properties:
+        query:
+          type: string
+          title: Query
+        total:
+          type: integer
+          title: Total
+        page:
+          type: integer
+          title: Page
+        page_size:
+          type: integer
+          title: Page Size
+        items:
+          items:
+            $ref: '#/components/schemas/PlayerSummary'
+          type: array
+          title: Items
+      type: object
+      required:
+      - query
+      - total
+      - page
+      - page_size
+      - items
+      title: PlayerSearchResponse
+    PlayerSummary:
+      properties:
+        player_id:
+          type: integer
+          title: Player Id
+        name:
+          type: string
+          title: Name
+        age:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Age
+        team:
+          type: string
+          title: Team
+        league:
+          type: string
+          title: League
+        country:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country
+        league_power_rating:
+          type: number
+          title: League Power Rating
+        position:
+          type: string
+          title: Position
+        position_group:
+          type: string
+          title: Position Group
+        ml_position_group:
+          anyOf:
+          - type: string
+            enum:
+            - DEF
+            - MID
+            - FWD
+          - type: 'null'
+          title: Ml Position Group
+        ml_supported:
+          type: boolean
+          title: Ml Supported
+        photo_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Photo Url
+        height_cm:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Height Cm
+        foot:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Foot
+        market_value_eur:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Market Value Eur
+        minutes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Minutes
+        appearances:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Appearances
+        rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Rating
+        physical_score:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Physical Score
+        goals_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Goals P90
+        assists_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Assists P90
+        xg_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Xg P90
+        shots_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Shots P90
+        passes_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Passes P90
+        chances_created_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Chances Created P90
+        tackles_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Tackles P90
+        multi_club_entries:
+          type: integer
+          title: Multi Club Entries
+          default: 1
+      type: object
+      required:
+      - player_id
+      - name
+      - team
+      - league
+      - league_power_rating
+      - position
+      - position_group
+      - ml_supported
+      title: PlayerSummary
+    RadarAxisItem:
+      properties:
+        key:
+          type: string
+          title: Key
+        label:
+          type: string
+          title: Label
+        him:
+          type: number
+          title: Him
+        twin:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Twin
+      type: object
+      required:
+      - key
+      - label
+      - him
+      title: RadarAxisItem
+    RiskFlagItem:
+      properties:
+        flag:
+          type: string
+          title: Flag
+        severity:
+          type: string
+          enum:
+          - high
+          - medium
+          - low
+          title: Severity
+        value:
+          type: string
+          title: Value
+      type: object
+      required:
+      - flag
+      - severity
+      - value
+      title: RiskFlagItem
+    RoleProbabilityItem:
+      properties:
+        role:
+          type: string
+          title: Role
+        probability_pct:
+          type: number
+          title: Probability Pct
+        position_group:
+          type: string
+          title: Position Group
+      type: object
+      required:
+      - role
+      - probability_pct
+      - position_group
+      title: RoleProbabilityItem
+    ScoutingExtras:
+      properties:
+        style_phrases:
+          items:
+            type: string
+          type: array
+          title: Style Phrases
+        radar_axes:
+          items:
+            $ref: '#/components/schemas/RadarAxisItem'
+          type: array
+          title: Radar Axes
+        strengths:
+          items:
+            $ref: '#/components/schemas/MetricStrengthItem'
+          type: array
+          title: Strengths
+        weaknesses:
+          items:
+            $ref: '#/components/schemas/MetricStrengthItem'
+          type: array
+          title: Weaknesses
+        median_cohort_label:
+          type: string
+          title: Median Cohort Label
+          default: ''
+        median_rows:
+          items:
+            $ref: '#/components/schemas/MedianRowItem'
+          type: array
+          title: Median Rows
+        value_model:
+          $ref: '#/components/schemas/MarketValueModelOut'
+        risk_flags:
+          items:
+            $ref: '#/components/schemas/RiskFlagItem'
+          type: array
+          title: Risk Flags
+        development_move:
+          anyOf:
+          - $ref: '#/components/schemas/DevelopmentMoveOut'
+          - type: 'null'
+      type: object
+      required:
+      - value_model
+      title: ScoutingExtras
+    SimilarPlayersRequest:
+      properties:
+        player_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Player Id
+        player_name:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: Player Name
+        dataset:
+          type: string
+          enum:
+          - api_football
+          - nextgen
+          - all
+          title: Dataset
+          default: all
+        league:
+          anyOf:
+          - type: string
+            maxLength: 120
+          - type: 'null'
+          title: League
+        country:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Country
+        position_group:
+          anyOf:
+          - type: string
+            maxLength: 12
+          - type: 'null'
+          title: Position Group
+        tactical_role:
+          anyOf:
+          - type: string
+            maxLength: 80
+          - type: 'null'
+          title: Tactical Role
+        min_age:
+          anyOf:
+          - type: integer
+            maximum: 50.0
+            minimum: 14.0
+          - type: 'null'
+          title: Min Age
+        max_age:
+          anyOf:
+          - type: integer
+            maximum: 50.0
+            minimum: 14.0
+          - type: 'null'
+          title: Max Age
+        max_value_eur:
+          anyOf:
+          - type: number
+            minimum: 0.0
+          - type: 'null'
+          title: Max Value Eur
+        min_minutes:
+          type: integer
+          maximum: 5000.0
+          minimum: 0.0
+          title: Min Minutes
+          default: 0
+        min_rating:
+          anyOf:
+          - type: number
+            maximum: 10.0
+            minimum: 0.0
+          - type: 'null'
+          title: Min Rating
+        same_position_only:
+          type: boolean
+          title: Same Position Only
+          default: true
+        limit:
+          type: integer
+          maximum: 50.0
+          minimum: 1.0
+          title: Limit
+          default: 12
+      type: object
+      title: SimilarPlayersRequest
+    SimilarPlayersResponse:
+      properties:
+        reference_player:
+          $ref: '#/components/schemas/PlayerSummary'
+        reference_role:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Reference Role
+        dataset_searched:
+          type: string
+          title: Dataset Searched
+        filters_applied:
+          additionalProperties: true
+          type: object
+          title: Filters Applied
+        total_candidates_checked:
+          type: integer
+          title: Total Candidates Checked
+          default: 0
+        items:
+          items:
+            $ref: '#/components/schemas/StyleTwinItem'
+          type: array
+          title: Items
+      type: object
+      required:
+      - reference_player
+      - dataset_searched
+      title: SimilarPlayersResponse
+    SourceCitation:
+      properties:
+        title:
+          type: string
+          title: Title
+        url:
+          type: string
+          title: Url
+        publisher:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Publisher
+      type: object
+      required:
+      - title
+      - url
+      title: SourceCitation
+    StyleMatchingOutput:
+      properties:
+        similarity_metric_definition:
+          type: string
+          title: Similarity Metric Definition
+        tactical_twins:
+          items:
+            $ref: '#/components/schemas/StyleTwinItem'
+          type: array
+          title: Tactical Twins
+        cross_position_twins:
+          items:
+            $ref: '#/components/schemas/StyleTwinItem'
+          type: array
+          title: Cross Position Twins
+        query_umap_xy:
+          anyOf:
+          - items:
+              type: number
+            type: array
+          - type: 'null'
+          title: Query Umap Xy
+      type: object
+      required:
+      - similarity_metric_definition
+      - tactical_twins
+      - cross_position_twins
+      title: StyleMatchingOutput
+    StyleTwinItem:
+      properties:
+        player_id:
+          type: integer
+          title: Player Id
+        player_name:
+          type: string
+          title: Player Name
+        player_age:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Player Age
+        position_group:
+          type: string
+          title: Position Group
+        teams_played:
+          type: string
+          title: Teams Played
+        league_name_clean:
+          type: string
+          title: League Name Clean
+        country:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Country
+        primary_tactical_role:
+          type: string
+          title: Primary Tactical Role
+        cosine_similarity_score:
+          type: number
+          title: Cosine Similarity Score
+          description: Hybrid metric-space cosine similarity scaled 0-100.
+        games_rating:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Games Rating
+        minutes:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Minutes
+        goals_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Goals P90
+        assists_p90:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Assists P90
+        market_value_eur:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Market Value Eur
+        photo_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Photo Url
+        dataset_source:
+          anyOf:
+          - type: string
+            enum:
+            - api_football
+            - nextgen
+          - type: 'null'
+          title: Dataset Source
+        style_phrases:
+          items:
+            type: string
+          type: array
+          title: Style Phrases
+      type: object
+      required:
+      - player_id
+      - player_name
+      - position_group
+      - teams_played
+      - league_name_clean
+      - primary_tactical_role
+      - cosine_similarity_score
+      title: StyleTwinItem
+    TacticalRoleOutput:
+      properties:
+        primary_role:
+          type: string
+          title: Primary Role
+        primary_prob_pct:
+          type: number
+          title: Primary Prob Pct
+        secondary_role:
+          type: string
+          title: Secondary Role
+        secondary_prob_pct:
+          type: number
+          title: Secondary Prob Pct
+        third_role:
+          type: string
+          title: Third Role
+        third_prob_pct:
+          type: number
+          title: Third Prob Pct
+        position_group:
+          type: string
+          enum:
+          - DEF
+          - MID
+          - FWD
+          title: Position Group
+        role_probabilities:
+          items:
+            $ref: '#/components/schemas/RoleProbabilityItem'
+          type: array
+          title: Role Probabilities
+        secondary_role_probabilities:
+          items:
+            $ref: '#/components/schemas/RoleProbabilityItem'
+          type: array
+          title: Secondary Role Probabilities
+        member_predictions:
+          additionalProperties:
+            type: string
+          type: object
+          title: Member Predictions
+        interpretation:
+          type: string
+          title: Interpretation
+      type: object
+      required:
+      - primary_role
+      - primary_prob_pct
+      - secondary_role
+      - secondary_prob_pct
+      - third_role
+      - third_prob_pct
+      - position_group
+      - role_probabilities
+      - member_predictions
+      - interpretation
+      title: TacticalRoleOutput
+    TrackCandidate:
+      properties:
+        track_id:
+          type: integer
+          title: Track Id
+        role_hint:
+          type: string
+          title: Role Hint
+        team_colour_hex:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Team Colour Hex
+        frames_visible:
+          type: integer
+          title: Frames Visible
+        first_frame:
+          type: integer
+          title: First Frame
+        last_frame:
+          type: integer
+          title: Last Frame
+        sample_bbox_xyxy:
+          items:
+            type: integer
+          type: array
+          title: Sample Bbox Xyxy
+        crop_image_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Crop Image Url
+      type: object
+      required:
+      - track_id
+      - role_hint
+      - frames_visible
+      - first_frame
+      - last_frame
+      - sample_bbox_xyxy
+      title: TrackCandidate
+    TrackSelectRequest:
+      properties:
+        track_id:
+          type: integer
+          minimum: 1.0
+          title: Track Id
+        use_vlm:
+          type: boolean
+          title: Use Vlm
+          default: false
+      type: object
+      required:
+      - track_id
+      title: TrackSelectRequest
+    ValidationError:
+      properties:
+        loc:
+          items:
+            anyOf:
+            - type: string
+            - type: integer
+          type: array
+          title: Location
+        msg:
+          type: string
+          title: Message
+        type:
+          type: string
+          title: Error Type
+        input:
+          title: Input
+        ctx:
+          type: object
+          title: Context
+      type: object
+      required:
+      - loc
+      - msg
+      - type
+      title: ValidationError
+    VideoAbBenchmarkRequest:
+      properties:
+        video_path:
+          type: string
+          maxLength: 600
+          minLength: 1
+          title: Video Path
+        n_samples:
+          type: integer
+          maximum: 24.0
+          minimum: 3.0
+          title: N Samples
+          default: 10
+      type: object
+      required:
+      - video_path
+      title: VideoAbBenchmarkRequest
+    VideoAnalyzePathRequest:
+      properties:
+        video_path:
+          type: string
+          maxLength: 500
+          minLength: 3
+          title: Video Path
+        player_name:
+          type: string
+          maxLength: 120
+          minLength: 1
+          title: Player Name
+        position_group:
+          type: string
+          enum:
+          - DEF
+          - MID
+          - FWD
+          title: Position Group
+        player_age:
+          type: number
+          maximum: 45.0
+          minimum: 14.0
+          title: Player Age
+        height_cm:
+          type: number
+          maximum: 225.0
+          minimum: 140.0
+          title: Height Cm
+          default: 178.0
+        weight_kg:
+          type: number
+          maximum: 130.0
+          minimum: 45.0
+          title: Weight Kg
+          default: 72.0
+        league_power_rating:
+          type: number
+          maximum: 100.0
+          minimum: 40.0
+          title: League Power Rating
+          default: 75.0
+        use_vlm:
+          type: boolean
+          title: Use Vlm
+          default: false
+        calibration_path:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Calibration Path
+      type: object
+      required:
+      - video_path
+      - player_name
+      - position_group
+      - player_age
+      title: VideoAnalyzePathRequest
+    VideoEventEvidence:
+      properties:
+        event_id:
+          type: string
+          title: Event Id
+        event_type:
+          type: string
+          title: Event Type
+        outcome:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Outcome
+        start_sec:
+          type: number
+          title: Start Sec
+        end_sec:
+          type: number
+          title: End Sec
+        trigger_frame:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Trigger Frame
+        min_distance_m:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Min Distance M
+        source:
+          type: string
+          enum:
+          - heuristic_calibrated
+          - heuristic_uncalibrated
+          - gemini_vlm
+          title: Source
+        note:
+          type: string
+          title: Note
+        clip_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Clip Url
+      type: object
+      required:
+      - event_id
+      - event_type
+      - start_sec
+      - end_sec
+      - source
+      - note
+      title: VideoEventEvidence
+    VideoJobStatus:
+      properties:
+        job_id:
+          type: string
+          title: Job Id
+        status:
+          type: string
+          enum:
+          - queued
+          - preparing_preview
+          - awaiting_track_selection
+          - running
+          - completed
+          - failed
+          - cancelled
+          title: Status
+        current_stage:
+          type: string
+          title: Current Stage
+        stage_index:
+          type: integer
+          title: Stage Index
+        total_stages:
+          type: integer
+          title: Total Stages
+        progress_percent:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Progress Percent
+        message:
+          type: string
+          title: Message
+        created_at_utc:
+          type: string
+          title: Created At Utc
+        updated_at_utc:
+          type: string
+          title: Updated At Utc
+        error_code:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Code
+        error_message:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Error Message
+        player_name:
+          type: string
+          title: Player Name
+        position_group:
+          type: string
+          enum:
+          - DEF
+          - MID
+          - FWD
+          title: Position Group
+        video_filename:
+          type: string
+          title: Video Filename
+        duration_sec:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Duration Sec
+        fps:
+          anyOf:
+          - type: number
+          - type: 'null'
+          title: Fps
+        n_frames:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: N Frames
+        calibrated:
+          type: boolean
+          title: Calibrated
+          default: false
+        selected_track_id:
+          anyOf:
+          - type: integer
+          - type: 'null'
+          title: Selected Track Id
+        preview_frames:
+          items:
+            type: string
+          type: array
+          title: Preview Frames
+        preview_video_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Preview Video Url
+        track_candidates:
+          items:
+            $ref: '#/components/schemas/TrackCandidate'
+          type: array
+          title: Track Candidates
+      type: object
+      required:
+      - job_id
+      - status
+      - current_stage
+      - stage_index
+      - total_stages
+      - message
+      - created_at_utc
+      - updated_at_utc
+      - player_name
+      - position_group
+      - video_filename
+      title: VideoJobStatus
+    VideoReportResponse:
+      properties:
+        job:
+          $ref: '#/components/schemas/VideoJobStatus'
+        telemetry:
+          $ref: '#/components/schemas/PhysicalTelemetrySummary'
+        raw_event_counts:
+          additionalProperties: true
+          type: object
+          title: Raw Event Counts
+        event_evidence:
+          items:
+            $ref: '#/components/schemas/VideoEventEvidence'
+          type: array
+          title: Event Evidence
+        overlay_video_url:
+          anyOf:
+          - type: string
+          - type: 'null'
+          title: Overlay Video Url
+        scouting_report:
+          $ref: '#/components/schemas/FullPlayerReport'
+      type: object
+      required:
+      - job
+      - telemetry
+      - raw_event_counts
+      - event_evidence
+      - scouting_report
+      title: VideoReportResponse

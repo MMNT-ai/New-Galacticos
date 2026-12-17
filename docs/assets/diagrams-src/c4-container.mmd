@@ -1,0 +1,20 @@
+flowchart TB
+    User["Browser Client (EN/AR, Dark/Light, First-Party Cookies)"]
+    WebApp["Next.js 15 App Router (:3010)\nExplorer, Report, Agent, CV Studio, Custom Studio"]
+    API["FastAPI Application Server (:8010)\nPydantic v2 Contracts & 31 REST Endpoints"]
+    Repo["PlayerCSVRepository\nDual-Pool Index & 41-Col Schema Adapter"]
+    MLEngine["MLScoutingService (CPU)\nModels 1, 2, 3 & Decision Engine"]
+    Agent["Conversational Agency & Local RAG\nTF-IDF Index + 7 Allowlisted Tools"]
+    Worker["VideoJobManager (Async Thread)\nRLock Status Cache + _GPU_LOCK"]
+    CV["GPU Video CV Pipeline (CUDA)\nYOLO / RF-DETR, ByteTrack, SigLIP, 32-KP Homography"]
+
+    User -->|"HTTP/JSON"| WebApp
+    WebApp -->|"REST API & Multipart Upload"| API
+    API --> Repo
+    API --> MLEngine
+    API --> Agent
+    API --> Worker
+    Agent --> Repo
+    Agent --> MLEngine
+    Worker --> CV
+    CV -->|"Exact 41-Col Vector"| MLEngine

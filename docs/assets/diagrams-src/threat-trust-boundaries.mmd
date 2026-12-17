@@ -1,0 +1,20 @@
+flowchart LR
+    subgraph B1["Untrusted Client Boundary (Browser)"]
+        Input["Search Queries, CSV Uploads (<10 MB), MP4 Uploads (<500 MB)"]
+        Cookies["First-Party UI Cookies (Non-Sensitive Only)"]
+    end
+    subgraph B2["Local Application Boundary (127.0.0.1:8010)"]
+        Val["Pydantic v2 + validate_video_file() Codec Check"]
+        Tools["7 Allowlisted Agent Tools (No Raw SQL / No Shell)"]
+        Mem["Process-Memory Secret Store (_runtime_ai_key)"]
+    end
+    subgraph B3["External Network Boundary (Opt-In TLS)"]
+        ExtLLM["LiteLLM Provider Endpoints"]
+        ExtWeb["ESPN Soccer & Wikipedia APIs"]
+    end
+
+    Input -->|"HTTP/CORS (:3010 only)"| Val
+    Cookies -.->|"Never holds API keys"| Val
+    Val --> Tools
+    Mem -->|"Authorization Header (Masked in API responses)"| ExtLLM
+    Tools -.->|"Read-Only HTTP GET"| ExtWeb

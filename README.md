@@ -39,17 +39,22 @@ Runs independently on **Frontend `http://localhost:3010`** and **Backend `http:/
 
 ## Documentation Suite (`docs/`)
 
-| Chapter | Link | Contents |
+| Section | Link | Contents |
 |---|---|---|
-| **Full Printable PDF Book** | [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf) | All chapters compiled with KaTeX math, Mermaid diagrams & 10 high-DPI figures |
-| **Portal & Evidence Ledger** | [`docs/README.md`](docs/README.md) | Learning paths (Students / ML / CV / Full-Stack) & verified codebase metrics |
-| **Ch. 1 — System Architecture** | [`docs/01-system-architecture.md`](docs/01-system-architecture.md) | C4 / arc42 views, Hardware Tiers, Cookies & Security boundaries |
-| **Ch. 2 — Data & 41-Feature Contract** | [`docs/02-data-and-41-feature-contract.md`](docs/02-data-and-41-feature-contract.md) | Dataset cards, exact 41-col table, MNAR imputation math & worked example |
-| **Ch. 3 — ML/DL Models & Math** | [`docs/03-ml-models-mathematics-and-cards.md`](docs/03-ml-models-mathematics-and-cards.md) | PLR nets, GBDT voting, Hellinger metric space, Zero-Shot U23 & Decision Engine |
-| **Ch. 4 — Sports CV Textbook** | [`docs/04-computer-vision-textbook-and-math.md`](docs/04-computer-vision-textbook-and-math.md) | Homography/DLT/RANSAC, YOLO vs RF-DETR, Kalman/ByteTrack, SigLIP ReID, Kinematics |
-| **Ch. 5 — AI Agent & Local RAG** | [`docs/05-ai-scouting-agent-and-rag.md`](docs/05-ai-scouting-agent-and-rag.md) | Bilingual TF-IDF RAG math, 7 allowlisted tools, LiteLLM routing & UX |
-| **Ch. 6 — Engineering Case Studies** | [`docs/06-engineering-case-studies-and-postmortems.md`](docs/06-engineering-case-studies-and-postmortems.md) | 6 blameless postmortems (`CASE-001`–`CASE-006`) with regression tests |
-| **Ch. 7 — Labs, API & Research** | [`docs/07-tutorials-api-reference-and-research.md`](docs/07-tutorials-api-reference-and-research.md) | 4 student labs, FastAPI reference, glossary, licenses & 14 citations |
+| **Full Printable Monograph (PDF)** | [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf) | Complete 39-page editorial engineering reference with live UI screenshots, 220-DPI figures, Mermaid diagrams & KaTeX math |
+| **Documentation Index** | [`docs/index.md`](docs/index.md) | Master map and role-based reading paths across all 12 documentation directories |
+| **00. Project Overview** | [`docs/00-project-overview/executive-summary.md`](docs/00-project-overview/executive-summary.md) | Executive summary, verified stack inventory, scope, glossary, and evidence ledger |
+| **01. Requirements** | [`docs/01-requirements/requirements-specification.md`](docs/01-requirements/requirements-specification.md) | Functional (`FR-*`), non-functional (`NFR-*`) specs, use cases, and traceability matrix |
+| **02. Architecture** | [`docs/02-architecture/arc42.md`](docs/02-architecture/arc42.md) | Tailored arc42 description, C4/runtime/deployment views, and ADRs (`ADR-001..006`) |
+| **03. Design & Math** | [`docs/03-design/ml-and-cv-mathematics.md`](docs/03-design/ml-and-cv-mathematics.md) | Complete module inventory and Models 1–3, CV geometry, kinematics, and RAG math |
+| **04. API Contracts** | [`docs/04-api/openapi.yaml`](docs/04-api/openapi.yaml) · [`api-guide.md`](docs/04-api/api-guide.md) | Exported OpenAPI 3.1 specification (31 endpoints, 61 schemas) and integration guide |
+| **05. Data Architecture** | [`docs/05-data/feature-contract-and-mnar.md`](docs/05-data/feature-contract-and-mnar.md) | Dual-pool dataset cards, entity-flow diagram, and exact 41-feature MNAR contract |
+| **06. UI / UX** | [`docs/06-ui-ux/screen-catalogue.md`](docs/06-ui-ux/screen-catalogue.md) | User journeys, first-party cookie model, and 7 live captured application screenshots |
+| **07. Security & Risk** | [`docs/07-security/security-and-threat-model.md`](docs/07-security/security-and-threat-model.md) | Trust boundaries, STRIDE threat analysis, secret isolation, and risk register |
+| **08. Testing & Quality** | [`docs/08-testing/test-strategy-and-evidence.md`](docs/08-testing/test-strategy-and-evidence.md) | Verification strategy, executed `pytest` results (25/25 passing), and observed warnings |
+| **09. Operations** | [`docs/09-operations/local-development-and-config.md`](docs/09-operations/local-development-and-config.md) | Setup, verified `.env.example` variable reference, hardware profiles, and runbooks |
+| **10. Guides & Labs** | [`docs/10-guides/tutorials-and-labs.md`](docs/10-guides/tutorials-and-labs.md) | 4 reproducible student labs, diagnostics, and frequently asked questions |
+| **11. Governance** | [`docs/11-governance/quality-audit-and-coverage.md`](docs/11-governance/quality-audit-and-coverage.md) | Engineering postmortems (`CASE-001..006`), roadmap/debt, 10-dimension quality audit, bibliography |
 
 ---
 

@@ -1,0 +1,33 @@
+erDiagram
+    API_FB_OUTFIELD ||--|| ML_41_CONTRACT : "41/41 observed"
+    NEXTGEN_SEASON ||--o| ML_41_CONTRACT : "adapted (MNAR preserved)"
+    CUSTOM_UPLOAD ||--o| ML_41_CONTRACT : "validated & adapted"
+    CV_VIDEO_JOB ||--o| ML_41_CONTRACT : "per-90 scaled from active mins"
+    ML_41_CONTRACT ||--|| MODEL_1_ROLE : "predicts 11 roles"
+    ML_41_CONTRACT ||--|| MODEL_2_STYLE : "43-D hybrid embedding"
+    ML_41_CONTRACT ||--|| MODEL_3_BREAKOUT : "xRating & U23 probability"
+
+    API_FB_OUTFIELD {
+        int player_id PK
+        string player_name
+        string league_name
+        string position_group
+        float games_rating
+        int games_minutes
+    }
+    NEXTGEN_SEASON {
+        int player_id PK
+        string player_name
+        string competition_name
+        float market_value_eur
+        float xg_p90
+        float xa_p90
+    }
+    CV_VIDEO_JOB {
+        string job_id PK
+        string status
+        int target_track_id
+        float active_minutes
+        float top_speed_kmh
+        float distance_per90_km
+    }

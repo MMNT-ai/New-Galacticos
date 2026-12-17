@@ -1,0 +1,12 @@
+stateDiagram-v2
+    [*] --> queued: POST /api/video/analyze-upload or analyze-path
+    queued --> preparing_preview: Worker thread acquires job
+    preparing_preview --> awaiting_track_selection: First 6s preview & track crops saved
+    preparing_preview --> failed: Invalid container / unreadable video
+    awaiting_track_selection --> running: POST /api/jobs/{id}/select-track
+    awaiting_track_selection --> cancelled: User cancellation
+    running --> completed: All chunks stitched, 41-col ML & overlay written
+    running --> failed: Zero target observations or runtime error
+    completed --> [*]
+    failed --> [*]
+    cancelled --> [*]
