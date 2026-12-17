@@ -6,10 +6,10 @@ This chapter documents the exact mathematical formulations implemented in `ML Pr
 
 ## 1. Model 1: Tactical Role Classifier (`tactical_role_classifier`)
 
-Model 1 assigns an outfield player into one of 11 tactical roles partitioned strictly by position group:
-- `FWD` (4 roles): `Goal_Threat_Winger`, `Complete_Forward`, `Target_Poacher`, `Creative_Winger`.
-- `MID` (4 roles): `Playmaker`, `Box_to_Box_Midfielder`, `Deep_Lying_Playmaker`, `Defensive_Destroyer`.
-- `DEF` (3 roles): `Attacking_Fullback`, `Ball_Playing_Defender`, `Traditional_Defender`.
+Model 1 assigns an outfield player into one of 11 exact tactical roles (verified from `ML Project/artifacts/tactical_role_classifier/metadata.json`) partitioned by position group:
+- `FWD` (4 roles): `Wide_Forward_Dribbler`, `Deep_Lying_Forward`, `Poacher_Finisher`, `Target_Man`.
+- `MID` (4 roles): `Advanced_Playmaker_10`, `Box_To_Box_Midfielder`, `Deep_Lying_Playmaker_Regista`, `Ball_Winning_Destroyer`.
+- `DEF` (3 roles): `Attacking_Fullback_Wingback`, `Ball_Playing_Defender`, `Stopper_Defender`.
 
 ### 1.1 Periodic Linear-ReLU (PLR) Encoding
 Following Gorishniy et al. (NeurIPS 2022), each standardized scalar feature $x_j \in [-3.5, 3.5]$ passes through $k$ learnable sinusoidal frequencies $\mathbf{c}_j \in \mathbb{R}^k$ before entering the residual tabular backbone in `PLRMultiTaskRoleNet`:
@@ -94,7 +94,10 @@ $$
 To prevent small sample sizes (such as a 30-second video clip or 150 season minutes) from producing overconfident recruitment verdicts, `ml_service.py::_compute_decision` applies an exponential saturation curve:
 
 $$
-C_{\text{season}}(m) = \operatorname{clip}\!\left(22 + 74(1 - e^{-m/900}),\; 20,\; 96\right), \qquad
+C_{\text{season}}(m) = \operatorname{clip}\!\left(22 + 74(1 - e^{-m/900}),\; 20,\; 96\right)
+$$
+
+$$
 C_{\text{video}}(m) = \operatorname{clip}\!\left(12 + 73(1 - e^{-m/12}),\; 12,\; 85\right)
 $$
 

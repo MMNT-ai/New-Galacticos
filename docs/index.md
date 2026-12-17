@@ -13,7 +13,10 @@ This directory contains the engineering specification, architectural description
 
 | Section | Directory / File | Contents |
 |---|---|---|
-| **00. Project Overview** | [00-project-overview/executive-summary.md](00-project-overview/executive-summary.md) | System purpose, core capabilities, technology inventory, and evidence ledger |
+| **00. Project Overview** | [00-project-overview/preface-and-authors.md](00-project-overview/preface-and-authors.md) | Preface, authors' note (Khaled Rabbah & Mohamed Mostafa), and colophon |
+| | [00-project-overview/project-story-and-evolution.md](00-project-overview/project-story-and-evolution.md) | Engineering journey: ideas, dead ends, bugs encountered, and architectural breakthroughs |
+| | [00-project-overview/business-and-market-strategy.md](00-project-overview/business-and-market-strategy.md) | Football recruitment economics, transfer ROI, competitive comparison, and deployment tiers |
+| | [00-project-overview/executive-summary.md](00-project-overview/executive-summary.md) | System purpose, core capabilities, technology inventory, and evidence ledger |
 | | [00-project-overview/scope-and-glossary.md](00-project-overview/scope-and-glossary.md) | Scope boundaries, explicit exclusions, constraints, and technical glossary |
 | **01. Requirements** | [01-requirements/requirements-specification.md](01-requirements/requirements-specification.md) | Functional (`FR-*`) and non-functional (`NFR-*`) requirements, primary use cases |
 | | [01-requirements/traceability-matrix.md](01-requirements/traceability-matrix.md) | Requirement-to-module-to-test traceability matrix |
@@ -22,6 +25,7 @@ This directory contains the engineering specification, architectural description
 | | [02-architecture/decisions/architecture-decision-records.md](02-architecture/decisions/architecture-decision-records.md) | Architectural Decision Records (`ADR-001` through `ADR-006`) |
 | **03. Design & Algorithms** | [03-design/module-design.md](03-design/module-design.md) | Complete module inventory with verified line counts and dependency contracts |
 | | [03-design/ml-and-cv-mathematics.md](03-design/ml-and-cv-mathematics.md) | Mathematical formulations for Models 1-3, Decision Engine, CV geometry, and RAG |
+| | [03-design/agent-and-modern-ai-stack.md](03-design/agent-and-modern-ai-stack.md) | Modern AI systems: LiteLLM hub, Local bilingual RAG, 7-tool agency, SigLIP ReID & GPU budgets |
 | **04. API Contracts** | [04-api/openapi.yaml](04-api/openapi.yaml) | Exported OpenAPI 3.1 specification (31 routes, 61 schemas from live FastAPI) |
 | | [04-api/api-guide.md](04-api/api-guide.md) | Endpoint reference, request/response conventions, error handling, and examples |
 | **05. Data Architecture** | [05-data/data-model-and-datasets.md](05-data/data-model-and-datasets.md) | Dual-pool dataset cards, entity relationships, and storage lifecycle |
@@ -38,6 +42,7 @@ This directory contains the engineering specification, architectural description
 | **11. Governance** | [11-governance/engineering-case-studies.md](11-governance/engineering-case-studies.md) | Documented production defects (`CASE-001` through `CASE-006`) and fixes |
 | | [11-governance/roadmap-and-debt.md](11-governance/roadmap-and-debt.md) | Known gaps, technical debt, dependency warnings, and open questions |
 | | [11-governance/quality-audit-and-coverage.md](11-governance/quality-audit-and-coverage.md) | Coverage matrix, 10-dimension quality assessment, bibliography, and source map |
+| | [11-governance/references-and-bibliography.md](11-governance/references-and-bibliography.md) | Complete academic papers, sports CV benchmarks, and AI engineering bibliography |
 | **Assets** | [assets/figure-register.md](assets/figure-register.md) | Index of editable Mermaid sources, rendered figures, and live screenshots |
 
 ---

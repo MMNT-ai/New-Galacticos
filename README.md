@@ -1,8 +1,9 @@
 # New Galácticos — AI Football Scouting, Sports CV & Conversational Agency (v2.0)
 
-> **Complete Technical Textbook & Printable PDF Reference:**
-> - **Download Printable PDF Textbook (10 High-DPI Figures · LaTeX Math · Mermaid Diagrams):** [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf)
-> - **Interactive Documentation Portal (8 Chapters · Student Labs · Postmortems):** [`docs/README.md`](docs/README.md)
+> **Authors:** Khaled Rabbah & Mohamed Mostafa  
+> **Complete Technical Monograph & Printable PDF Edition (Volume I):**
+> - **Download Printable PDF Book (Cover · Preface · 11 Parts · Live Screenshots · Colophon):** [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf)
+> - **Structured Documentation Index (12 Engineering Sections + OpenAPI 3.1):** [`docs/index.md`](docs/index.md)
 
 Runs independently on **Frontend `http://localhost:3010`** and **Backend `http://127.0.0.1:8010`**.
 
