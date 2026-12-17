@@ -1,108 +1,111 @@
-# New Galácticos — AI Football Scouting & Video Analytics Platform
+# New Galácticos — AI Football Scouting, Sports CV & Conversational Agency (v2.0)
 
-> **Standalone Project Workspace:** `F:\New Galacticos\`  
-> Runs completely independently on **Frontend `http://127.0.0.1:3010`** and **Backend `http://127.0.0.1:8010`**, keeping your legacy project (`d:\studies\ML\Projects\Football Project`) untouched.
+> **Complete Technical Textbook & Printable PDF Reference:**
+> - **Download Printable PDF Textbook (10 High-DPI Figures · LaTeX Math · Mermaid Diagrams):** [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf)
+> - **Interactive Documentation Portal (8 Chapters · Student Labs · Postmortems):** [`docs/README.md`](docs/README.md)
+
+Runs independently on **Frontend `http://localhost:3010`** and **Backend `http://127.0.0.1:8010`**.
 
 ---
 
-## What Is Included
+## What Is Included (v2.0)
 
-**New Galácticos** pairs a modern obsidian-dark / light-toggle UI with our verified football data, ML/DL models, and GPU Computer Vision pipeline:
+**New Galácticos** combines a dual-dataset scouting database, 3 persisted ML/DL ensembles, a production broadcast Computer Vision pipeline, and a bilingual RAG + multi-tool Conversational Scouting Agent:
 
-1. **Current-Season Scouting Dataset (`data/nextgen-players-all-4830cb4d.csv`)**
-   - 17,730 player records across global leagues with fuzzy search, **Age (`U23` / `U21` / `≤26` / `Any`)** and **Market Value (`≤€5M` / `≤€15M` / `≤€30M` / `Any`)** filter pills, club crests/badges & player headshot lookup (`backend/data/photos/*.json`).
-   - Audited schema adapter mapping current-season stats into the **41-feature training schema**, keeping unavailable columns explicitly null/imputed without fabricating stats.
+1. **Dual-Pool Scouting Catalog + Filtered Similarity (`csv_repository.py`)**
+   - **API FB (41/41):** `7,033` clean outfield players across 36 leagues with all 41 observed features + `media.api-sports.io` portraits.
+   - **NextGen (17.7k):** `17,724` unique current-season players (`17,730` rows) with Market Value (`€M`) & fuzzy bilingual search.
+   - **Filtered Model 2 Style Twins (`/api/players/similar`):** Find tactical style twins (e.g., *"players like Messi in the Egyptian Premier League under 25"*) with League, Country, Position, Age, and Market Value filters.
+   - **Custom Studio (`/studio`):** Ask an LLM to look up any player worldwide or upload your own CSV / manual stats and run all 3 ML models live.
 
 2. **All 3 Persisted ML / DL Models (`ML Project/`)**
-   - **Model 1 — Tactical Role Classifier:** 4-model ensemble (`PLRMultiTaskRoleNet`, `CatBoost`, `LightGBM`, `XGBoost`) predicting primary role, secondary role suitability, and third role fit.
-   - **Model 2 — Playing Style Matching:** Cosine/weighted similarity across the **7,033-player** outfield gallery (36 leagues), with 5 closest twins, interactive twin swap selector, 6-axis **Lime vs. Violet Dual Radar**, `Him · Twin · Position Median` table, and per-twin similarity breakdown.
-   - **Model 3 — U23 Breakout Detector + xRating + Decision Engine:** `U23 Breakout Probability`, expected peak rating (`xRating`), market valuation & **Value Deal / Bargain** badge, scouting **Risk Flags**, training **Development Move**, and final recommendation (`Strong Fit` / `Monitor` / `Pass`).
+   - **Model 1 — Tactical Role Classifier:** 4-model soft-voting ensemble (`PLRMultiTaskRoleNet`, `CatBoost`, `LightGBM`, `XGBoost`) predicting 11 outfield roles (**85.12% Top-1 / 98.58% Top-2** holdout accuracy).
+   - **Model 2 — Playing Style Matching:** 32-D Denoising Metric Autoencoder + 43-D Hybrid Tactical Embedding (**100% Same-Pos@5**, **81.95% Same-Role@5**), 6-axis **Dual Radar**, and `Player · Twin · Position Median` table.
+   - **Model 3 — Zero-Shot U23 Breakout Detector + xRating + Decision Engine:** Trained strictly on seniors (`Age > 23`), evaluated unseen on U23 (**0.9434 ROC-AUC**, **0.9208 Usage-Blind** for video clips, **0.1081 xRating RMSE**).
 
-3. **Deep Profile Extras & Tactical Tools**
-   - **Budget XI Builder:** Auto-builds the optimal starting XI across formations (`4-3-3`, `4-2-3-1`, `3-5-2`) within a custom `€M` budget and max age cap.
-   - **Shortlist Drawer & CSV Export:** Persistent star shortlist (`localStorage`) with instant CSV export.
-   - **Bilingual `EN / AR` Support (`dir="ltr"` / `dir="rtl"`):** Switch languages and Dark/Light themes from the top bar.
-   - **Grounded Analyst Tabs & Ask Chat:** 4-mode written scouting brief (*Blueprint / Twin / Bargain / Red Flag*) plus grounded *Ask About Player* Q&A that refuses to guess missing stats.
-   - **Share Card PNG & Print Sheet (`PDF`):** Exportable player summary card and print-ready report view.
+3. **Broadcast Computer Vision Studio (`pitch-replay/` & `/analyze`)**
+   - **Detector A/B Switch:** Choose between **Roboflow Football YOLOv8** (ball + player + goalkeeper + referee) and **RF-DETR Nano**.
+   - **32-Keypoint Pitch Homography + Bidirectional Blending:** Automatic broadcast field calibration with DLT/RANSAC, LOOCV gating, and dual-scale blending for smooth 2D pitch coordinates.
+   - **Tracking, SigLIP ReID & Kinematics:** Continuous `ByteTrack` + **5-second SigLIP appearance lock** + **cross-chunk team lock** for multi-minute 60s chunked videos, 0.28s chord speed smoothing, direct FFmpeg H.264 overlay pipe, and hardware presets (`Auto / High / Medium / Low`).
 
-4. **Computer Vision Video Studio (`pitch-replay/` & `/analyze`)**
-   - Upload match `.mp4` clips or point to a local file path, run **RF-DETR Nano + ByteTrack** tracking on GPU/CPU, visually pick the target Track ID on annotated video frames, compute 2D Pitch Homography heatmaps & physical metrics (`top_speed_kmh`, `distance_per90_km`, `sprint_count_per90`), and push extracted stats directly into all **3 ML models**.
+4. **Conversational AI Scouting Agency & Local Hybrid RAG (`/agent`)**
+   - **ChatGPT-style UI (`AgentMarkdown.tsx`):** Clean markdown tables, collapsible tool-call pills, clickable player cards, and 180-day site cookies (`cookies.ts`) remembering theme, language (`EN / AR`), dataset, and filters.
+   - **Local Bilingual TF-IDF RAG (`scouting_rag.py`) + 7 Allowlisted Tools (`conversational_agent.py`):** Works offline with grounded data or connects to **LiteLLM** (Gemini, NVIDIA NIM, Groq, OpenRouter, OpenAI, Cerebras, SambaNova, HuggingFace) via the **AI API Hub** with live `/models` search.
 
-5. **Pluggable AI API Hub (`/api/settings/ai-config` + UI Modal)**
-   - Works out-of-the-box offline with deterministic grounded analytics.
-   - Plug in your own API key directly from the top-bar **AI API Hub** button (or `.env`):
-     - **Google Gemini** (`GEMINI_API_KEY` / `AI_API_KEY`) — enables AI analyst narrative, grounded web lookup via Google Search, and optional VLM event refinement.
-     - **OpenAI-Compatible API** (`AI_PROVIDER=openai_compatible`, `AI_BASE_URL`, `AI_MODEL`, `AI_API_KEY` for OpenRouter / Groq / OpenAI) — powers AI analyst reports and grounded player Q&A.
+5. **Deep Tactical Extras**
+   - **Budget XI Builder (`4-3-3`, `4-2-3-1`, `3-5-2`)**, persistent Shortlist + CSV export, Share Card PNG, and Print Sheet.
+
+---
+
+## Documentation Suite (`docs/`)
+
+| Chapter | Link | Contents |
+|---|---|---|
+| **Full Printable PDF Book** | [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf) | All chapters compiled with KaTeX math, Mermaid diagrams & 10 high-DPI figures |
+| **Portal & Evidence Ledger** | [`docs/README.md`](docs/README.md) | Learning paths (Students / ML / CV / Full-Stack) & verified codebase metrics |
+| **Ch. 1 — System Architecture** | [`docs/01-system-architecture.md`](docs/01-system-architecture.md) | C4 / arc42 views, Hardware Tiers, Cookies & Security boundaries |
+| **Ch. 2 — Data & 41-Feature Contract** | [`docs/02-data-and-41-feature-contract.md`](docs/02-data-and-41-feature-contract.md) | Dataset cards, exact 41-col table, MNAR imputation math & worked example |
+| **Ch. 3 — ML/DL Models & Math** | [`docs/03-ml-models-mathematics-and-cards.md`](docs/03-ml-models-mathematics-and-cards.md) | PLR nets, GBDT voting, Hellinger metric space, Zero-Shot U23 & Decision Engine |
+| **Ch. 4 — Sports CV Textbook** | [`docs/04-computer-vision-textbook-and-math.md`](docs/04-computer-vision-textbook-and-math.md) | Homography/DLT/RANSAC, YOLO vs RF-DETR, Kalman/ByteTrack, SigLIP ReID, Kinematics |
+| **Ch. 5 — AI Agent & Local RAG** | [`docs/05-ai-scouting-agent-and-rag.md`](docs/05-ai-scouting-agent-and-rag.md) | Bilingual TF-IDF RAG math, 7 allowlisted tools, LiteLLM routing & UX |
+| **Ch. 6 — Engineering Case Studies** | [`docs/06-engineering-case-studies-and-postmortems.md`](docs/06-engineering-case-studies-and-postmortems.md) | 6 blameless postmortems (`CASE-001`–`CASE-006`) with regression tests |
+| **Ch. 7 — Labs, API & Research** | [`docs/07-tutorials-api-reference-and-research.md`](docs/07-tutorials-api-reference-and-research.md) | 4 student labs, FastAPI reference, glossary, licenses & 14 citations |
 
 ---
 
 ## Directory Structure
 
 ```text
-F:\New Galacticos\
+New Galacticos/
 ├── .env.example                    # Environment template (ports 8010/3010 & optional AI keys)
 ├── README.md
+├── docs/                           # 8 textbook chapters, 10 high-DPI figures & compiled PDF
+│   ├── New_Galacticos_Complete_Technical_Reference.pdf
+│   ├── figures/                    # 01_system_architecture.png .. 10_dual_dataset_distribution.png
+│   └── 01..07-*.md
 ├── backend/
 │   ├── app/
-│   │   ├── main.py                 # FastAPI entrypoint (/api/players, /api/scout, /api/settings, /api/jobs)
-│   │   ├── core/config.py          # BOM-safe .env loader & runtime AI provider config
-│   │   ├── schemas/api.py          # Pydantic v2 request/response contracts
+│   │   ├── main.py                 # FastAPI entrypoint (/api/players, /api/agent, /api/scout, /api/jobs)
+│   │   ├── core/config.py          # BOM-safe .env loader & LiteLLM runtime config
+│   │   ├── schemas/api.py          # Pydantic v2 contracts
 │   │   └── services/
-│   │       ├── csv_repository.py   # 17,730-row search, filters, percentiles & 41-feature adapter
-│   │       ├── ml_service.py       # Loads & runs all 3 ML/DL models cleanly
+│   │       ├── csv_repository.py   # Dual-pool (API FB + NextGen) search, filters & 41-col adapter
+│   │       ├── ml_service.py       # Loads & runs all 3 ML/DL models + Decision Engine
+│   │       ├── scouting_rag.py     # Bilingual TF-IDF + exact-match Local RAG engine
+│   │       ├── conversational_agent.py # Multi-turn tool-calling Scouting Agency (7 tools)
 │   │       ├── scouting_extras.py  # Dual radar, medians, Budget XI, valuation & dev move
-│   │       ├── ai_assistant.py     # Analyst modes & grounded Q&A (Offline / Gemini / OpenAI-Compat)
-│   │       ├── cv_service.py       # Pitch-Replay CV runner & 41-col bridge
-│   │       ├── cv_worker.py        # Background job manager & clip upload/path handling
+│   │       ├── ai_assistant.py     # Analyst modes & grounded Q&A (Offline / LiteLLM)
+│   │       ├── cv_service.py       # 60s Chunked CV runner, YOLO/RF-DETR A/B, 5s SigLIP ReID
+│   │       ├── cv_worker.py        # Lock-free Windows background job manager
+│   │       ├── hardware_profile.py # GPU/CPU/RAM telemetry & Auto/High/Med/Low presets
 │   │       ├── gemini_lookup.py    # Web stats lookup when player is missing from CSV
 │   │       └── photo_index.py      # Indexed lookup across backend/data/photos/*.json
-│   ├── data/
-│   │   ├── jobs/                   # Video analysis outputs per job ID
-│   │   └── photos/                 # Sharded a..z player photo lookup tables
-│   └── tests/
-│       └── test_new_galacticos_api.py
-├── frontend/
-│   ├── package.json                # Next.js 15 App Router (bound to port 3010)
-│   └── src/
-│       ├── app/                    # /, /players, /players/[playerId], /analyze, /analyses/[jobId]
-│       ├── components/             # TopShell, Modals, DualRadarChart, PitchHeatmap, Report
-│       ├── lib/                    # api.ts client & EN/AR i18n dictionary
-│       └── types/scouting.ts       # Strict TypeScript interfaces matching backend schemas
-├── data/
-│   └── nextgen-players-all-4830cb4d.csv
+│   └── tests/                      # 25/25 passing unit & integration tests
+├── frontend/                       # Next.js 15 App Router (/, /players, /agent, /studio, /analyze)
+├── data/                           # Dual datasets & curated scouting tables
 ├── ML Project/                     # Persisted .joblib / PyTorch artifacts & clean gallery CSV
-├── pitch-replay/                   # Tracking + 2D pitch homography + scouting_features package
+├── pitch-replay/                   # Tracking, 32-KP Homography, SigLIP ReID & 41-col builder
 ├── shared/                         # Shared event schemas & mock fixture
-└── launcher/                       # Windowless 1-click desktop launcher & icon generator
+└── launcher/                       # Windowless 1-click desktop launcher
 ```
 
 ---
 
 ## Quick Start
 
-### Option 1 — 1-Click Desktop Shortcuts (Recommended)
-Double-click **`New Galácticos`** on your Desktop (`C:\Users\DELL\OneDrive\Desktop\New Galácticos.lnk`) or inside `F:\New Galacticos\` (`New Galácticos.lnk`):
-- Launches the FastAPI backend cleanly on `127.0.0.1:8010` and the Next.js production server on `127.0.0.1:3010` without console windows.
-- Automatically opens **`http://localhost:3010`** once both services respond.
-- Double-click **`Stop New Galácticos`** whenever you want to cleanly shut down both ports.
-
-### Option 2 — Terminal Commands (Manual)
-
 **1. Start FastAPI Backend (`:8010`)**
 ```powershell
-Set-Location "F:\New Galacticos"
 uvicorn backend.app.main:app --host 127.0.0.1 --port 8010
 ```
 
 **2. Start Next.js Frontend (`:3010`)**
 ```powershell
-if (Test-Path "C:\Program Files\nodejs\node.exe") { $env:Path = "C:\Program Files\nodejs;" + $env:Path }
-Set-Location "F:\New Galacticos\frontend"
-npm run start
+Set-Location frontend
+npm run build
+npx next start -p 3010
 ```
 
-**3. Run Backend Tests**
+**3. Run Verification Test Suite (25 tests)**
 ```powershell
-Set-Location "F:\New Galacticos"
-pytest backend/tests/test_new_galacticos_api.py -v
+pytest backend/tests/ -v
 ```
