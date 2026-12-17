@@ -3,9 +3,9 @@
 # ⚽ New Galácticos
 ### AI Football Scouting, Multi-Model ML/DL, Broadcast Sports CV & Conversational Agency
 
-*From Scouting by Chance to Scouting with Clarity — DEPI Top Graduate Engineering Project (MCIT)*
+*From Scouting by Chance to Scouting with Clarity — DEPI Graduation Engineering Project (MCIT)*
 
-[![DEPI Top Graduate](https://img.shields.io/badge/DEPI_MCIT-Top_Graduate_Project-5F9C00?style=for-the-badge)](depi%20project/README.md)
+[![DEPI Graduation Project](https://img.shields.io/badge/DEPI_MCIT-Graduation_Project-5F9C00?style=for-the-badge)](depi%20project/README.md)
 [![Python 3.12+](https://img.shields.io/badge/Python-3.12+-3776AB?style=for-the-badge&logo=python&logoColor=white)](requirements.txt)
 [![FastAPI](https://img.shields.io/badge/FastAPI-31_Endpoints-009688?style=for-the-badge&logo=fastapi&logoColor=white)](backend/app/main.py)
 [![Next.js 15](https://img.shields.io/badge/Next.js-15_App_Router-10172A?style=for-the-badge&logo=next.js&logoColor=white)](frontend/package.json)
