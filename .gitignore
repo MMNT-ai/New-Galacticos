@@ -34,8 +34,17 @@ data/models/
 *.pth
 *.zip
 
-# OS & Shortcut artifacts
+# Runtime Launcher State & Logs (auto-generated on start/stop)
+launcher/pids.json
+launcher/logs/
+
+# OS, Office Lock & Temp artifacts
 .DS_Store
 Thumbs.db
+~$*.pptx
+~$*.docx
+~$*.xlsx
+*.tmp
+*.bak
 *.lnk
 *.log

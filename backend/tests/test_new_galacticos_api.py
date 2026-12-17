@@ -873,3 +873,59 @@ def test_cv_team_lock_and_opponent_only_dribble():
     assert raw.dribbles_attempts == 0
     assert raw.dribbles_success == 0
 
+
+def test_agent_name_search_token_strip_and_squad_fit():
+    """Verify leaked tool-tag stripping, merged exact-name search ranking, and evaluate_squad_fit tool."""
+    from backend.app.services.conversational_agent import _strip_think_tags, _execute_tool
+
+    # 1. Raw control tokens from open models (e.g. inkling-2-mini) must be stripped completely
+    raw_leaked = '<|message_model|>search_players<|content_invoke_tool_json|>{"name":"search_players","args":{"q":"Samu"}}<|end_message|>'
+    assert _strip_think_tags(raw_leaked) == ""
+    assert _strip_think_tags("<think>internal</think>Clean scouting reply.") == "Clean scouting reply."
+
+    # 2. Merged exact-name search ('Samu') must rank exact match first across both datasets (never Akram Afif / Messi)
+    with TestClient(app) as client:
+        r_health = client.get("/api/health")
+        assert r_health.status_code == 200
+        from backend.app.main import state, _build_csv_report
+
+        rec: list = []
+        summary, payload = _execute_tool(
+            "search_players",
+            {"q": "Samu", "dataset": "all", "limit": 6},
+            repo=state.repo,
+            ml=state.ml,
+            rag=state.rag,
+            report_builder=_build_csv_report,
+            collected_players=rec,
+            collected_similar=[],
+            collected_comparison=[],
+            collected_rag=[],
+            active_player_id=None,
+        )
+        players = payload.get("players") or []
+        assert len(players) >= 1
+        assert players[0]["name"].lower().startswith("samu")
+        assert all("samu" in p["name"].lower() for p in players)
+
+        # 3. Coach squad-fit tool must return a structured verdict, slot, strengths, and alternatives
+        fit_sum, fit_payload = _execute_tool(
+            "evaluate_squad_fit",
+            {"player_name": "Lionel Messi", "formation": "4-3-3", "budget_m": 20.0, "use_live_web": False},
+            repo=state.repo,
+            ml=state.ml,
+            rag=state.rag,
+            report_builder=_build_csv_report,
+            collected_players=[],
+            collected_similar=[],
+            collected_comparison=[],
+            collected_rag=[],
+            active_player_id=None,
+        )
+        assert fit_payload.get("found") is True
+        assert fit_payload.get("verdict")
+        assert fit_payload.get("recommended_slot")
+        assert isinstance(fit_payload.get("strengths"), list)
+        assert len(fit_payload.get("alternative_twins") or []) >= 1
+
+
