@@ -190,3 +190,8 @@ Set-Location frontend ; npx tsc --noEmit
 <div align="center">
   <sub>Engineered by Khaled Rabbah & Mohamed Mostafa — originally developed under the Digital Egypt Pioneers Initiative (DEPI — MCIT).</sub>
 </div>
+---
+## Mohamed Mostafa Nasr
+Electronics & Communications Engineering student working across Analog IC Design, Verilog/RTL, DSP, Embedded/IoT, and AI.
+- GitHub: [github.com/MMNT-ai](https://github.com/MMNT-ai)
+- LinkedIn: [linkedin.com/in/mohamed-mostafa-0b732234a](https://www.linkedin.com/in/mohamed-mostafa-0b732234a)
