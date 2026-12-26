@@ -583,6 +583,11 @@ class TacticalReplaySummary(BaseModel):
     away_shape_width_m: Optional[float] = None
     away_shape_length_m: Optional[float] = None
     away_hull_area_m2: Optional[float] = None
+    pass_chains_count: int = 0
+    longest_pass_chain: int = 0
+    attack_map_generated: bool = False
+    attack_map_url: Optional[str] = None
+    pass_chains: list[dict[str, Any]] = Field(default_factory=list)
     layers_enabled: list[str] = Field(default_factory=list)
 
 

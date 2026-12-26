@@ -368,6 +368,154 @@ def _draw_voronoi_space_control(
     return home_pct, away_pct
 
 
+def _draw_dotted_line(img: np.ndarray, p1: tuple[int, int], p2: tuple[int, int], color: tuple[int, int, int], step: int = 8, radius: int = 2) -> None:
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    dist = math.hypot(dx, dy)
+    if dist < 2:
+        return
+    n = max(1, int(dist // step))
+    for i in range(n + 1):
+        a = i / float(n)
+        cv2.circle(img, (int(round(p1[0] + dx * a)), int(round(p1[1] + dy * a))), radius, color, -1, cv2.LINE_AA)
+
+
+def _draw_dashed_arrow(img: np.ndarray, p1: tuple[int, int], p2: tuple[int, int], color: tuple[int, int, int], dash: int = 10, gap: int = 6, thickness: int = 2) -> None:
+    dx, dy = p2[0] - p1[0], p2[1] - p1[1]
+    dist = math.hypot(dx, dy)
+    if dist < 4:
+        return
+    ux, uy = dx / dist, dy / dist
+    cur = 0.0
+    while cur < dist - 8.0:
+        seg_end = min(cur + dash, dist - 8.0)
+        a = (int(round(p1[0] + ux * cur)), int(round(p1[1] + uy * cur)))
+        b = (int(round(p1[0] + ux * seg_end)), int(round(p1[1] + uy * seg_end)))
+        cv2.line(img, a, b, color, thickness, cv2.LINE_AA)
+        cur += dash + gap
+    tail = (int(round(p2[0] - ux * min(16.0, dist * 0.4))), int(round(p2[1] - uy * min(16.0, dist * 0.4))))
+    cv2.arrowedLine(img, tail, p2, color, thickness, cv2.LINE_AA, tipLength=0.65)
+
+
+def _draw_chain_overlay_2d(
+    canvas: np.ndarray,
+    g: _PitchCanvasGeom,
+    chain: dict[str, Any],
+    up_to_frame: Optional[int] = None,
+) -> tuple[int, float]:
+    """Render pass-chain segments (solid pass arrow + number, dotted carry, dashed shot) on 2D canvas."""
+    passes_shown = 0
+    dist_shown = 0.0
+    segs = chain.get("segments", [])
+    for seg in segs:
+        if up_to_frame is not None and int(seg["frame_start"]) > up_to_frame:
+            continue
+        p1 = g.m2px(float(seg["from_xy_m"][0]), float(seg["from_xy_m"][1]))
+        p2 = g.m2px(float(seg["to_xy_m"][0]), float(seg["to_xy_m"][1]))
+        stype = seg["type"]
+        if stype == "carry":
+            _draw_dotted_line(canvas, p1, p2, (220, 232, 244), step=8, radius=2)
+            dist_shown += float(seg["length_m"])
+        elif stype == "shot":
+            _draw_dashed_arrow(canvas, p1, p2, (95, 130, 255), dash=10, gap=6, thickness=3)
+            dist_shown += float(seg["length_m"])
+        else:
+            # Completed pass: solid white arrow (fixed 14px head!) + dark halo + numbered circle badge
+            d_px = max(1.0, math.hypot(p2[0] - p1[0], p2[1] - p1[1]))
+            tip_f = min(0.32, 14.0 / d_px)
+            cv2.arrowedLine(canvas, p1, p2, (16, 22, 30), 5, cv2.LINE_AA, tipLength=tip_f)
+            cv2.arrowedLine(canvas, p1, p2, (255, 255, 255), 2, cv2.LINE_AA, tipLength=tip_f)
+            seq = seg.get("seq")
+            if seq is not None:
+                cv2.circle(canvas, p1, 11, (16, 22, 30), -1, cv2.LINE_AA)
+                cv2.circle(canvas, p1, 10, (255, 255, 255), 2, cv2.LINE_AA)
+                lbl = str(seq)
+                (tw, th), _ = cv2.getTextSize(lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.42, 1)
+                cv2.putText(canvas, lbl, (p1[0] - tw // 2, p1[1] + th // 2), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 1, cv2.LINE_AA)
+            passes_shown += 1
+            dist_shown += float(seg["length_m"])
+    return passes_shown, round(dist_shown, 1)
+
+
+def render_static_attack_map(
+    *,
+    chain: dict[str, Any],
+    out_png: Path,
+    player_name: str = "Target",
+    pitch_length: float = 105.0,
+    pitch_width: float = 68.0,
+) -> bool:
+    """Export a high-res static Attack Buildup summary card (pitch arrows + pass distance bar chart)."""
+    try:
+        W, H = 1200, 960
+        chart_h = 200
+        g = _PitchCanvasGeom(width=W, height=H - chart_h, hud_h=68, pad=40, pitch_l=pitch_length, pitch_w=pitch_width)
+        pitch_img = _build_base_pitch(g)
+
+        team_s = str(chain.get("team", "home")).upper()
+        passes_n = int(chain.get("passes_count", 0))
+        total_m = float(chain.get("total_distance_m", 0.0))
+        prog_m = float(chain.get("progressive_distance_m", 0.0))
+        ended = str(chain.get("ended_by", "end_of_clip")).replace("_", " ").upper()
+        cv2.putText(pitch_img, f"NEW GALACTICOS ATTACK MAP  |  {team_s}  |  {passes_n} PASSES  ({total_m:.1f} m)", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, TARGET_BGR, 2, cv2.LINE_AA)
+        cv2.putText(pitch_img, f"{chain.get('start_sec', 0):.1f}s - {chain.get('end_sec', 0):.1f}s  |  Progressive: {prog_m:+.1f} m  |  Ended: {ended}  |  {player_name[:22]}", (20, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (215, 226, 238), 1, cv2.LINE_AA)
+
+        # Draw chain segments
+        _draw_chain_overlay_2d(pitch_img, g, chain, up_to_frame=None)
+        segs = chain.get("segments", [])
+        if segs:
+            end_xy = segs[-1]["to_xy_m"]
+            ep = g.m2px(float(end_xy[0]), float(end_xy[1]))
+            cv2.circle(pitch_img, ep, 9, (12, 16, 22), 2, cv2.LINE_AA)
+            cv2.circle(pitch_img, ep, 7, (60, 90, 255) if chain.get("ended_by") == "shot" else TARGET_BGR, -1, cv2.LINE_AA)
+
+        # Legend row inside bottom edge of pitch canvas
+        ly = g.height - 16
+        cv2.line(pitch_img, (44, ly), (84, ly), (255, 255, 255), 2, cv2.LINE_AA)
+        cv2.putText(pitch_img, "pass", (92, ly + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (220, 230, 240), 1, cv2.LINE_AA)
+        _draw_dotted_line(pitch_img, (158, ly), (198, ly), (220, 232, 244), step=8, radius=2)
+        cv2.putText(pitch_img, "run with ball", (206, ly + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (220, 230, 240), 1, cv2.LINE_AA)
+        _draw_dashed_arrow(pitch_img, (326, ly), (368, ly), (95, 130, 255), dash=7, gap=5, thickness=2)
+        cv2.putText(pitch_img, "shot", (376, ly + 4), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (220, 230, 240), 1, cv2.LINE_AA)
+
+        # Bottom pass-length bar chart panel
+        chart = np.full((chart_h, W, 3), (20, 16, 12), dtype=np.uint8)
+        cv2.line(chart, (0, 0), (W, 0), (65, 55, 45), 1)
+        pass_segs = [s for s in segs if s["type"] in ("pass", "shot")]
+        pass_sum = sum(float(s["length_m"]) for s in pass_segs)
+        carry_sum = sum(float(s["length_m"]) for s in segs if s["type"] == "carry")
+        cv2.putText(chart, "PASS DISTANCE BREAKDOWN (METRES)", (28, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.48, (190, 204, 220), 1, cv2.LINE_AA)
+        tot_lbl = f"TOTAL: {total_m:.1f} m"
+        (tw, _), _ = cv2.getTextSize(tot_lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.62, 2)
+        cv2.putText(chart, tot_lbl, (W - tw - 32, 32), cv2.FONT_HERSHEY_SIMPLEX, 0.62, SPRINT_BGR, 2, cv2.LINE_AA)
+        sub_tot = f"{pass_sum:.1f}m pass/shot + {carry_sum:.1f}m carry"
+        (stw, _), _ = cv2.getTextSize(sub_tot, cv2.FONT_HERSHEY_SIMPLEX, 0.40, 1)
+        cv2.putText(chart, sub_tot, (W - stw - 32, 52), cv2.FONT_HERSHEY_SIMPLEX, 0.40, (170, 185, 200), 1, cv2.LINE_AA)
+
+        if pass_segs:
+            max_len = max(5.0, max(float(s["length_m"]) for s in pass_segs))
+            area_w = W - 120
+            slot_w = min(130, area_w // max(1, len(pass_segs)))
+            bar_w = max(24, int(slot_w * 0.60))
+            base_y = chart_h - 36
+            max_bar_h = chart_h - 92
+            for idx_b, s in enumerate(pass_segs):
+                bx = 60 + idx_b * slot_w + (slot_w - bar_w) // 2
+                bh = max(6, int(round((float(s["length_m"]) / max_len) * max_bar_h)))
+                bcol = (95, 130, 255) if s["type"] == "shot" else HOME_BGR
+                cv2.rectangle(chart, (bx, base_y - bh), (bx + bar_w, base_y), bcol, -1)
+                val_s = f"{float(s['length_m']):.0f}m"
+                cv2.putText(chart, val_s, (bx + 2, base_y - bh - 7), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (240, 244, 248), 1, cv2.LINE_AA)
+                tag_s = "SHOT" if s["type"] == "shot" else str(s.get("seq", idx_b + 1))
+                cv2.putText(chart, tag_s, (bx + max(2, bar_w // 2 - 8), base_y + 20), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (190, 204, 220), 1, cv2.LINE_AA)
+
+        full_card = np.vstack([pitch_img, chart])
+        out_png.parent.mkdir(parents=True, exist_ok=True)
+        return bool(cv2.imwrite(str(out_png), full_card))
+    except Exception as exc:
+        logger.warning("Failed to render attack map PNG (%s)", exc)
+        return False
+
+
 def render_tactical_replay(
     *,
     pitch_df: pd.DataFrame,
@@ -386,8 +534,11 @@ def render_tactical_replay(
     pitch_width: float = 68.0,
     broadcast_frame_ids: Optional[list[int]] = None,
     max_speed_cap_kmh: Optional[float] = None,
+    pass_chains: Optional[list[dict[str, Any]]] = None,
+    owner_by_f: Optional[dict[int, tuple[int, str]]] = None,
+    out_attack_map_png: Optional[Path] = None,
 ) -> dict[str, Any]:
-    """Render 2D Tactical Pitch Replay MP4 + optional 1:1 synchronized Side-by-Side MP4 + tactical summary."""
+    """Render 2D Tactical Pitch Replay MP4 + optional 1:1 synchronized Side-by-Side MP4 + attack map PNG."""
     summary: dict[str, Any] = {
         "tactical_2d_generated": False,
         "side_by_side_generated": False,
@@ -402,7 +553,10 @@ def render_tactical_replay(
         "away_shape_width_m": None,
         "away_shape_length_m": None,
         "away_hull_area_m2": None,
-        "layers_enabled": ["space_control", "defensive_lines", "team_shape", "trails", "speed_sprints"],
+        "pass_chains_count": len(pass_chains or []),
+        "longest_pass_chain": max((int(c.get("passes_count", 0)) for c in (pass_chains or [])), default=0),
+        "attack_map_generated": False,
+        "layers_enabled": ["space_control", "defensive_lines", "team_shape", "trails", "speed_sprints", "pass_chains"],
     }
     if pitch_df is None or pitch_df.empty:
         return summary
@@ -602,11 +756,25 @@ def render_tactical_replay(
                     )
                     cv2.line(canvas, p_a, p_b, t_col, max(2, int(round(1 + 3 * alpha))), cv2.LINE_AA)
 
-            # 5. Players & Target Speed/Sprint Highlight
+            # 4b. Active Pass-Chain Arrows (solid numbered pass, dotted carry, dashed shot; resets on turnover!)
+            active_chain = None
+            if pass_chains:
+                for ch in pass_chains:
+                    if int(ch["start_frame"]) <= gf <= int(ch["end_frame"]) + max(6, int(round(fps * 0.6))):
+                        active_chain = ch
+                        break
+            seq_passes_now, seq_dist_now = (0, 0.0)
+            if active_chain is not None:
+                seq_passes_now, seq_dist_now = _draw_chain_overlay_2d(canvas, g, active_chain, up_to_frame=gf)
+
+            # 5. Players & Target Speed/Sprint Highlight + Active Owner Halo
             t_spd = target_speeds.get(gf, 0.0)
             is_sprint = t_spd >= SPRINT_SPEED_KMH
+            cur_own_tid = owner_by_f.get(gf, (None, None))[0] if owner_by_f else None
             for tid, xm, ym, tm, cls_s in draw_players:
                 px, py = g.m2px(xm, ym)
+                if cur_own_tid is not None and tid == cur_own_tid:
+                    cv2.circle(canvas, (px, py), 14 if tid != target_tid else 19, (255, 255, 255), 2, cv2.LINE_AA)
                 if tid == target_tid:
                     ring_col = SPRINT_BGR if is_sprint else TARGET_BGR
                     cv2.circle(canvas, (px, py), 15, ring_col, 2, cv2.LINE_AA)
@@ -669,6 +837,15 @@ def render_tactical_replay(
             if is_held_snapshot:
                 cv2.putText(canvas, "SYNC HOLD", (g.width - 102, 50), cv2.FONT_HERSHEY_SIMPLEX, 0.38, (148, 163, 184), 1, cv2.LINE_AA)
 
+            # Live Attack Sequence Counter badge (bottom-left below pitch line)
+            if seq_passes_now >= 1:
+                badge_txt = f"{seq_passes_now} {'pass' if seq_passes_now == 1 else 'passes'} in a row  |  {seq_dist_now:.1f} m"
+                (bw_t, bh_t), _ = cv2.getTextSize(badge_txt, cv2.FONT_HERSHEY_SIMPLEX, 0.50, 2)
+                bx0, by0 = g.x0 + 8, g.y0 + g.ph_px + 8
+                cv2.rectangle(canvas, (bx0, by0), (bx0 + bw_t + 18, by0 + bh_t + 14), (20, 28, 38), -1)
+                cv2.rectangle(canvas, (bx0, by0), (bx0 + bw_t + 18, by0 + bh_t + 14), (255, 255, 255), 1)
+                cv2.putText(canvas, badge_txt, (bx0 + 9, by0 + bh_t + 6), cv2.FONT_HERSHEY_SIMPLEX, 0.50, (255, 255, 255), 2, cv2.LINE_AA)
+
             writer_2d.write(canvas)
 
             # Side-by-side frame composition
@@ -714,5 +891,11 @@ def render_tactical_replay(
         summary["away_shape_width_m"] = round(float(np.mean(a_w_vals)), 1)
         summary["away_shape_length_m"] = round(float(np.mean(a_l_vals)), 1)
         summary["away_hull_area_m2"] = round(float(np.mean(a_a_vals)), 1)
+
+    # Export static high-res attack map PNG of the best/longest pass chain
+    if out_attack_map_png is not None and pass_chains:
+        best_chain = max(pass_chains, key=lambda c: (1 if c.get("ended_by") == "shot" else 0, int(c.get("passes_count", 0)), float(c.get("total_distance_m", 0.0))))
+        if render_static_attack_map(chain=best_chain, out_png=out_attack_map_png, player_name=player_name, pitch_length=pitch_length, pitch_width=pitch_width):
+            summary["attack_map_generated"] = True
 
     return summary

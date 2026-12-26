@@ -70,6 +70,8 @@ from .events import (
     _extract_uncalibrated_chunk_events,
     _track_and_bridge_ball_chunk,
     aggregate_chunk_events,
+    extract_pass_chains,
+    interpolate_global_ball_spline,
 )
 from .tactical_2d import render_tactical_replay
 from .tracking import (
@@ -518,6 +520,10 @@ def run_full_video_analysis(
         all_heatmap_pts: list[list[float]] = []
         all_pitch_dfs: list[pd.DataFrame] = []
         all_ball_pitch: dict[int, tuple[float, float]] = {}
+        all_ball_px_global: dict[int, tuple[float, float]] = {}
+        all_ball_state_global: dict[int, str] = {}
+        all_track_boxes_slim: dict[int, dict[int, tuple[float, float, float, float]]] = {}
+        work_frame_wh: list[int] = [scale_w, scale_h]
         all_team_map: dict[int, str] = {}
         all_broadcast_frames: list[int] = []
         all_frame_homographies: dict[int, np.ndarray] = {}
@@ -695,6 +701,14 @@ def run_full_video_analysis(
                             all_frames=chunk_global_timeline,
                         )
                         all_ball_pitch.update(clean_ball_m_c)
+                        all_ball_px_global.update(clean_ball_px_c)
+                        all_ball_state_global.update(clean_ball_state_c)
+                        if not tracks_chunk.empty:
+                            for gf_k, grp_k in tracks_chunk.groupby("frame"):
+                                all_track_boxes_slim[int(gf_k)] = {
+                                    int(r.track_id): (float(r.x1), float(r.y1), float(r.x2), float(r.y2))
+                                    for r in grp_k.itertuples(index=False)
+                                }
 
                         if not pitch_df.empty:
                             p_copy = pitch_df.copy()
@@ -762,18 +776,20 @@ def run_full_video_analysis(
                         ball_dets = dets_global[dets_global.cls == "ball"] if not dets_global.empty else dets_global
                         t_by_f = {int(f): g for f, g in tracks_chunk.groupby("frame")} if not tracks_chunk.empty else {}
                         b_by_f = {int(f): g for f, g in ball_dets.groupby("frame")} if not ball_dets.empty else {}
+                        if sampled:
+                            work_frame_wh[0], work_frame_wh[1] = int(sampled[0][1].shape[1]), int(sampled[0][1].shape[0])
                         for lf, im in sampled:
                             gf = frame_offset + lf
                             all_broadcast_frames.append(gf)
-                            bxy_clean = clean_ball_px_c.get(gf)
-                            b_tuple = (bxy_clean[0], bxy_clean[1], clean_ball_state_c.get(gf, "observed")) if bxy_clean is not None else None
+                            # Draw player box during chunk pass; global spline ball trail + OWN ring + pass arrows
+                            # are applied in a fast unified post-pass across chunk boundaries!
                             vis = _draw_track_overlay(
                                 im,
                                 t_by_f.get(gf, tracks_chunk.iloc[0:0]),
                                 b_by_f.get(gf, ball_dets.iloc[0:0]),
                                 highlight_track_id=used_tid,
                                 target_only=True,
-                                clean_ball_xy=b_tuple,
+                                clean_ball_xy=None,
                                 use_clean_ball=True,
                             )
                             writer.write(cv2.resize(vis, (scale_w, scale_h)) if vis.shape[1] != scale_w else vis)
@@ -849,6 +865,154 @@ def run_full_video_analysis(
         if not (writer.direct_h264 and overlay_out.is_file() and overlay_out.stat().st_size > 1000):
             _transcode_h264(raw_overlay, overlay_out, crf=plan.overlay_crf)
 
+        # Global Post-Chunk Ball Spline + Single-Source Pass-Chain Extraction (honest <= 0.75s bridging!)
+        combined_pitch = pd.concat(all_pitch_dfs, ignore_index=True) if all_pitch_dfs else pd.DataFrame()
+        global_ball_m = interpolate_global_ball_spline(all_ball_pitch, all_broadcast_frames, fps=out_fps, max_gap_s=0.75)
+        # Back-project any spline-filled global pitch positions into broadcast pixel coords
+        for gf_i, (xm_b, ym_b) in global_ball_m.items():
+            if gf_i in all_ball_px_global:
+                continue
+            Hg = all_frame_homographies.get(gf_i)
+            if Hg is None:
+                continue
+            try:
+                q_px = np.linalg.inv(Hg) @ np.array([xm_b, ym_b, 1.0], dtype=np.float64)
+                if np.isfinite(q_px).all() and abs(q_px[2]) > 1e-8:
+                    bx_p, by_p = float(q_px[0] / q_px[2]), float(q_px[1] / q_px[2])
+                    if -20.0 <= bx_p <= work_frame_wh[0] + 20.0 and -20.0 <= by_p <= work_frame_wh[1] + 20.0:
+                        all_ball_px_global[gf_i] = (bx_p, by_p)
+                        all_ball_state_global[gf_i] = "interpolated"
+            except np.linalg.LinAlgError:
+                pass
+
+        pass_chains: list[dict[str, Any]] = []
+        owner_by_f: dict[int, tuple[int, str]] = {}
+        if not combined_pitch.empty and global_ball_m:
+            pass_chains, owner_by_f = extract_pass_chains(
+                combined_pitch,
+                global_ball_m,
+                all_team_map,
+                fps=out_fps,
+                eff_fps=eff_fps,
+            )
+            # Single Source of Truth: align raw_events.team_passes with global pass chains so reports never contradict!
+            target_team_global = all_team_map.get(effective_tid, "home")
+            if pass_chains:
+                global_team_passes = sum(int(c.get("passes_count", 0)) for c in pass_chains if c.get("team") == target_team_global)
+                if global_team_passes > 0:
+                    raw_events.team_passes = max(raw_events.passes_total, global_team_passes)
+
+        # Fast global broadcast polish pass: smooth red ball ribbon trail + white/gold ring + OWN ring + pass arrows + live sequence badge
+        if overlay_out.is_file() and (all_ball_px_global or owner_by_f):
+            tmp_polished = job_dir / "overlay_polished.mp4"
+            tmp_raw_pol = job_dir / "overlay_polished_raw.mp4"
+            cap_ov = cv2.VideoCapture(str(overlay_out))
+            if cap_ov.isOpened():
+                ov_w = int(cap_ov.get(cv2.CAP_PROP_FRAME_WIDTH) or scale_w)
+                ov_h = int(cap_ov.get(cv2.CAP_PROP_FRAME_HEIGHT) or scale_h)
+                sx = ov_w / float(max(1, work_frame_wh[0]))
+                sy = ov_h / float(max(1, work_frame_wh[1]))
+                w_pol = _FastH264Writer(tmp_polished, tmp_raw_pol, out_fps, ov_w, ov_h, crf=plan.overlay_crf)
+                trail_hist: list[tuple[int, float, float]] = []
+                max_tr_f = max(10, int(round(out_fps * 0.70)))
+                gap_tr_f = max(4, int(round(out_fps * 0.55)))
+                try:
+                    for idx_ov, gf_ov in enumerate(all_broadcast_frames):
+                        ok_ov, im_ov = cap_ov.read()
+                        if not ok_ov or im_ov is None:
+                            break
+                        # Active ball owner ring on broadcast frame
+                        own_entry = owner_by_f.get(gf_ov)
+                        if own_entry is not None:
+                            own_tid_ov = own_entry[0]
+                            obox = all_track_boxes_slim.get(gf_ov, {}).get(own_tid_ov)
+                            if obox is not None:
+                                ox1, oy1, ox2, oy2 = obox[0] * sx, obox[1] * sy, obox[2] * sx, obox[3] * sy
+                                cx_f, cy_f = int(round((ox1 + ox2) * 0.5)), int(round(oy2))
+                                rx = max(10, int(round((ox2 - ox1) * 0.55)))
+                                ry = max(5, int(round(rx * 0.42)))
+                                cv2.ellipse(im_ov, (cx_f, cy_f), (rx, ry), 0, 0, 360, (255, 255, 255), 2, cv2.LINE_AA)
+                                if own_tid_ov != effective_tid:
+                                    cv2.putText(im_ov, "OWN", (cx_f - 16, max(16, int(round(oy1)) - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 2, cv2.LINE_AA)
+
+                        # Active pass arrow & live pass sequence counter on broadcast frame
+                        seq_bc = 0
+                        active_ch_bc = next(
+                            (ch for ch in pass_chains if int(ch["start_frame"]) <= gf_ov <= int(ch["end_frame"]) + max(6, int(round(out_fps * 0.6)))),
+                            None,
+                        )
+                        if active_ch_bc is not None:
+                            for seg_bc in active_ch_bc.get("segments", []):
+                                if seg_bc["type"] == "pass" and int(seg_bc["frame_start"]) <= gf_ov:
+                                    seq_bc += 1
+                                if seg_bc["type"] == "pass" and int(seg_bc["frame_start"]) <= gf_ov <= int(seg_bc["frame_end"]) + 3:
+                                    Hg_ov = all_frame_homographies.get(gf_ov)
+                                    if Hg_ov is not None:
+                                        try:
+                                            Hi = np.linalg.inv(Hg_ov)
+                                            pa_h = Hi @ np.array([seg_bc["from_xy_m"][0], seg_bc["from_xy_m"][1], 1.0], dtype=np.float64)
+                                            pb_h = Hi @ np.array([seg_bc["to_xy_m"][0], seg_bc["to_xy_m"][1], 1.0], dtype=np.float64)
+                                            if abs(pa_h[2]) > 1e-8 and abs(pb_h[2]) > 1e-8:
+                                                pt0 = (int(round((pa_h[0] / pa_h[2]) * sx)), int(round((pa_h[1] / pa_h[2]) * sy)))
+                                                pt1 = (int(round((pb_h[0] / pb_h[2]) * sx)), int(round((pb_h[1] / pb_h[2]) * sy)))
+                                                ok_clip, c0, c1 = cv2.clipLine((0, 0, ov_w, ov_h), pt0, pt1)
+                                                if ok_clip:
+                                                    d_c = max(1.0, math.hypot(c1[0] - c0[0], c1[1] - c0[1]))
+                                                    if d_c >= 18.0:
+                                                        tip_f = min(0.28, 15.0 / d_c)
+                                                        cv2.arrowedLine(im_ov, c0, c1, (20, 24, 32), 5, cv2.LINE_AA, tipLength=tip_f)
+                                                        cv2.arrowedLine(im_ov, c0, c1, (255, 255, 255), 2, cv2.LINE_AA, tipLength=tip_f)
+                                        except np.linalg.LinAlgError:
+                                            pass
+
+                        # Smooth red ball ribbon trail + high-contrast white/cyan ball marker
+                        bxy_g = all_ball_px_global.get(gf_ov)
+                        if bxy_g is not None:
+                            bx_s, by_s = bxy_g[0] * sx, bxy_g[1] * sy
+                            if trail_hist and ((gf_ov - trail_hist[-1][0]) > gap_tr_f or math.hypot(bx_s - trail_hist[-1][1], by_s - trail_hist[-1][2]) > 130.0):
+                                trail_hist.clear()
+                            trail_hist.append((gf_ov, bx_s, by_s))
+                            if len(trail_hist) > max_tr_f:
+                                trail_hist = trail_hist[-max_tr_f:]
+                        elif trail_hist and (gf_ov - trail_hist[-1][0]) > gap_tr_f:
+                            trail_hist.clear()
+
+                        if len(trail_hist) >= 2:
+                            for kt in range(1, len(trail_hist)):
+                                at = kt / float(len(trail_hist))
+                                pa_t = (int(round(trail_hist[kt - 1][1])), int(round(trail_hist[kt - 1][2])))
+                                pb_t = (int(round(trail_hist[kt][1])), int(round(trail_hist[kt][2])))
+                                col_t = (int(25 * (1 - at)), int(45 * at), int(145 + 110 * at))
+                                cv2.line(im_ov, pa_t, pb_t, col_t, max(1, int(round(1.5 + 3.0 * at))), cv2.LINE_AA)
+                        if bxy_g is not None:
+                            bx_i, by_i = int(round(bxy_g[0] * sx)), int(round(bxy_g[1] * sy))
+                            bst = all_ball_state_global.get(gf_ov, "observed")
+                            cv2.circle(im_ov, (bx_i, by_i), 11, (255, 255, 255), 2, cv2.LINE_AA)
+                            if bst == "occluded_carrier":
+                                cv2.circle(im_ov, (bx_i, by_i), 7, (0, 175, 255), 2, cv2.LINE_AA)
+                            elif bst == "interpolated":
+                                cv2.circle(im_ov, (bx_i, by_i), 7, (50, 75, 245), 2, cv2.LINE_AA)
+                            else:
+                                cv2.circle(im_ov, (bx_i, by_i), 7, (0, 235, 255), 2, cv2.LINE_AA)
+                            cv2.circle(im_ov, (bx_i, by_i), 3, (255, 255, 255), -1, cv2.LINE_AA)
+
+                        if seq_bc >= 1:
+                            b_lbl = f"{seq_bc} {'pass' if seq_bc == 1 else 'passes'} in a row"
+                            (blw, blh), _ = cv2.getTextSize(b_lbl, cv2.FONT_HERSHEY_SIMPLEX, 0.56, 2)
+                            cv2.rectangle(im_ov, (14, ov_h - blh - 26), (14 + blw + 20, ov_h - 10), (16, 22, 30), -1)
+                            cv2.rectangle(im_ov, (14, ov_h - blh - 26), (14 + blw + 20, ov_h - 10), (255, 255, 255), 1)
+                            cv2.putText(im_ov, b_lbl, (24, ov_h - 18), cv2.FONT_HERSHEY_SIMPLEX, 0.56, (255, 255, 255), 2, cv2.LINE_AA)
+
+                        w_pol.write(im_ov)
+                finally:
+                    cap_ov.release()
+                    w_pol.release()
+                if not (w_pol.direct_h264 and tmp_polished.is_file() and tmp_polished.stat().st_size > 1000):
+                    if tmp_raw_pol.is_file():
+                        _transcode_h264(tmp_raw_pol, tmp_polished, crf=plan.overlay_crf)
+                if tmp_polished.is_file() and tmp_polished.stat().st_size > 1000:
+                    tmp_polished.replace(overlay_out)
+
         cov_pct = round((total_usable_frames / max(1, total_sampled_frames)) * 100.0, 1)
         total_target_obs = sum(int(c.get("observed_frames", 0) or 0) for c in chunks_summary)
         target_vis_pct = round((total_target_obs / max(1, total_usable_frames)) * 100.0, 1)
@@ -882,14 +1046,14 @@ def run_full_video_analysis(
                 f"{stride}x stride @ {eff_fps:.1f} eff-fps). Target visible {target_vis_pct:.1f}% of usable frames; "
                 f"auto-calibration coverage {cal_valid_pct:.1f}% below gate — metric speed/distance omitted (`N/A`)."
             )
-        if is_auto_calibrated and all_pitch_dfs:
+        attack_map_out = job_dir / "attack_map.png"
+        if is_auto_calibrated and not combined_pitch.empty:
             try:
                 if progress_cb:
-                    progress_cb("tactical_2d_replay", 11, 88.0, "Rendering 2D Tactical Pitch Replay & Side-by-Side MP4...")
-                combined_pitch = pd.concat(all_pitch_dfs, ignore_index=True)
+                    progress_cb("tactical_2d_replay", 11, 88.0, "Rendering 2D Tactical Pitch Replay, Attack Map & Side-by-Side MP4...")
                 tact_dict = render_tactical_replay(
                     pitch_df=combined_pitch,
-                    ball_pitch=all_ball_pitch,
+                    ball_pitch=global_ball_m,
                     team_map=all_team_map,
                     target_tid=effective_tid,
                     fps=out_fps,
@@ -902,7 +1066,13 @@ def run_full_video_analysis(
                     crf=plan.overlay_crf,
                     broadcast_frame_ids=all_broadcast_frames,
                     max_speed_cap_kmh=top_spd_out,
+                    pass_chains=pass_chains,
+                    owner_by_f=owner_by_f,
+                    out_attack_map_png=attack_map_out,
                 )
+                if tact_dict.get("attack_map_generated") and attack_map_out.is_file():
+                    tact_dict["attack_map_url"] = f"/api/jobs/{job_id}/assets/attack_map.png"
+                tact_dict["pass_chains"] = pass_chains[:10]
                 tactical_summary_obj = TacticalReplaySummary(**tact_dict)
             except Exception as exc:
                 logger.warning("2D tactical replay rendering skipped (%s)", exc)

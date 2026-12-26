@@ -250,18 +250,54 @@ def _track_and_bridge_ball_chunk(
     frame_homographies: Optional[dict[int, np.ndarray]] = None,
     all_frames: Optional[list[int]] = None,
 ) -> tuple[dict[int, tuple[float, float]], dict[int, tuple[float, float]], dict[int, str]]:
-    """Occlusion-aware 2D Kalman ball tracker with carrier attachment & bidirectional gap interpolation.
+    """Simple, honest velocity-gated Kalman ball tracker with short-gap interpolation.
 
-    Solves 3 real broadcast ball-tracking failures:
-      1. Brief mid-air / motion-blur drops (<= 0.65s): filled via bidirectional linear interpolation.
-      2. Player shielding / body occlusion (<= 1.6s): when ball vanishes at a player's feet and that
-         player stays visible, attaches ball cleanly to the carrier's feet instead of losing or drifting.
-      3. Drift / false-positive jumps ('بيسرح'): velocity-gated 2D Kalman filter with velocity decay
-         prevents wild jumps to white socks/lines and never lets predictions shoot off into empty pitch.
+    Design principles (zero over-engineering):
+      1. Drop detections strictly outside pitch bounds (when calibrated) or static spots.
+      2. For each frame, pick the closest physically reachable candidate (<= 34 m/s).
+      3. Attach shielded balls at a carrier's feet (<= 1.2s) and linearly bridge short gaps (<= 0.75s).
+      4. Leave longer gaps EMPTY honestly instead of inventing fake sky arcs!
     """
     raw_px, _ = _clean_chunk_ball_positions(balls_df, fps, eff_fps, med_h_px, frame_homographies=frame_homographies)
     if not raw_px:
         return {}, {}, {}
+
+    # Build ALL valid in-pitch, non-stationary candidate detections per frame so the Kalman loop
+    # ALWAYS picks the nearest physically plausible point (never locked onto a distant high-conf sock!).
+    cands_by_f: dict[int, list[tuple[float, float, float]]] = {}
+    if balls_df is not None and not balls_df.empty:
+        raw_pts: list[tuple[int, float, float, float, float, float, int]] = []
+        for r in balls_df.sort_values(["frame", "confidence"], ascending=[True, False]).itertuples(index=False):
+            fi = int(r.frame)
+            bx, by, cf = float((r.x1 + r.x2) * 0.5), float((r.y1 + r.y2) * 0.5), float(r.confidence)
+            xm, ym, has_m = 0.0, 0.0, 0
+            if frame_homographies:
+                H = frame_homographies.get(fi)
+                if H is not None:
+                    pm = project(H, np.array([[bx, by]], dtype=np.float64))[0]
+                    if (not np.isfinite(pm).all()) or abs(pm[0]) > 53.6 or abs(pm[1]) > 35.0:
+                        continue
+                    xm, ym, has_m = float(pm[0]), float(pm[1]), 1
+            raw_pts.append((fi, bx, by, cf, xm, ym, has_m))
+        if raw_pts:
+            arr_c = np.array(raw_pts, dtype=np.float64)
+            stat_c = np.zeros(len(arr_c), dtype=bool)
+            min_stat_cnt = max(4, int(round(0.7 * eff_fps)))
+            for i_c, p_c in enumerate(arr_c):
+                dt_sc = np.abs(arr_c[:, 0] - p_c[0]) / max(1.0, fps)
+                if p_c[6] > 0.5:
+                    supp = arr_c[(dt_sc <= 1.5) & (arr_c[:, 6] > 0.5) & (np.hypot(arr_c[:, 4] - p_c[4], arr_c[:, 5] - p_c[5]) <= 1.2), 0]
+                else:
+                    supp = arr_c[(dt_sc <= 1.2) & (np.hypot(arr_c[:, 1] - p_c[1], arr_c[:, 2] - p_c[2]) <= max(5.0, 0.08 * med_h_px)), 0]
+                if len(np.unique(supp)) >= min_stat_cnt and (np.ptp(supp) / max(1.0, fps)) >= 0.9:
+                    stat_c[i_c] = True
+            for p_c in arr_c[~stat_c]:
+                cands_by_f.setdefault(int(p_c[0]), []).append((float(p_c[1]), float(p_c[2]), float(p_c[3])))
+    # Always ensure DP-chosen point is available too
+    for fi_dp, (dx_dp, dy_dp) in raw_px.items():
+        lst = cands_by_f.setdefault(fi_dp, [])
+        if not any(math.hypot(dx_dp - cx, dy_dp - cy) <= 1.5 for cx, cy, _ in lst):
+            lst.append((dx_dp, dy_dp, 0.5))
 
     tracks_by_f: dict[int, list[tuple[int, float, float]]] = {}
     if tracks_chunk is not None and not tracks_chunk.empty:
@@ -274,13 +310,15 @@ def _track_and_bridge_ball_chunk(
     if all_frames:
         timeline = sorted(set(int(f) for f in all_frames))
     else:
-        obs_f = sorted(raw_px.keys())
+        obs_f = sorted(cands_by_f.keys())
         step_f = max(1, int(round(fps / max(1.0, eff_fps))))
         timeline = list(range(obs_f[0], obs_f[-1] + 1, step_f))
 
-    # Stage 1: Velocity-gated (metric pitch-space when calibrated!) 2D Constant-Velocity Kalman filter
-    max_px_per_s = max(420.0, 16.0 * med_h_px)
-    obs_frames = sorted(raw_px.keys())
+    # Stage 1: Tight Physically-Realistic Multi-Candidate Kalman Selection
+    # Rejects impossible 1-frame jumps (e.g. > 2.1m or > 40px @ 30fps) & ALWAYS picks nearest reachable detection!
+    max_px_per_s = min(900.0, max(380.0, 13.5 * med_h_px))
+    max_m_per_s = 34.0  # ~122 km/h rocket shot ceiling
+    obs_frames = sorted(cands_by_f.keys())
     filtered_obs: dict[int, tuple[float, float]] = {}
 
     def _to_pitch_m(fi: int, bx: float, by: float) -> Optional[tuple[float, float]]:
@@ -294,50 +332,85 @@ def _track_and_bridge_ball_chunk(
             return float(pm[0]), float(pm[1])
         return None
 
+    def _kinematic_gate_m(dt_s: float) -> float:
+        return max_m_per_s * min(dt_s, 2.0) + min(1.8, 0.75 + 8.0 * dt_s)
+
+    def _kinematic_gate_px(dt_s: float) -> float:
+        return max_px_per_s * min(dt_s, 1.5) + min(30.0, 12.0 + 120.0 * dt_s)
+
+    def _has_confirming_next(f_cur: int, idx_cur: int, cx: float, cy: float, cm: Optional[tuple[float, float]]) -> bool:
+        for j_nxt in range(idx_cur + 1, min(len(obs_frames), idx_cur + 6)):
+            fn = obs_frames[j_nxt]
+            dtn = (fn - f_cur) / max(1.0, fps)
+            if dtn <= 0.0:
+                continue
+            if dtn > 0.28:
+                break
+            for nx, ny, _ in cands_by_f[fn]:
+                nm = _to_pitch_m(fn, nx, ny)
+                if cm is not None and nm is not None:
+                    if math.hypot(nm[0] - cm[0], nm[1] - cm[1]) <= _kinematic_gate_m(dtn):
+                        return True
+                elif math.hypot(nx - cx, ny - cy) <= _kinematic_gate_px(dtn):
+                    return True
+        return False
+
     # Track state: [x, y, vx, vy]
     kx, ky, kvx, kvy = 0.0, 0.0, 0.0, 0.0
     last_obs_f: Optional[int] = None
     last_obs_m: Optional[tuple[float, float]] = None
     for idx_o, f_o in enumerate(obs_frames):
-        mx, my = raw_px[f_o]
-        cur_m = _to_pitch_m(f_o, mx, my)
+        frame_cands = cands_by_f[f_o]
         if last_obs_f is None:
+            # Prefer DP-chosen anchor on first frame, else highest confidence
+            if f_o in raw_px:
+                mx, my = raw_px[f_o]
+            else:
+                mx, my, _ = max(frame_cands, key=lambda c: c[2])
             kx, ky, kvx, kvy = mx, my, 0.0, 0.0
             filtered_obs[f_o] = (mx, my)
             last_obs_f = f_o
-            last_obs_m = cur_m
+            last_obs_m = _to_pitch_m(f_o, mx, my)
             continue
 
         dt = max(1e-3, (f_o - last_obs_f) / max(1.0, fps))
         damp = 0.85 ** min(dt * fps, 12.0)
         pred_x = kx + kvx * min(dt, 0.45) * damp
         pred_y = ky + kvy * min(dt, 0.45) * damp
-        dist_pred = math.hypot(mx - pred_x, my - pred_y)
-        dist_last = math.hypot(mx - kx, my - ky)
+        gate_m = _kinematic_gate_m(dt)
+        gate_px = _kinematic_gate_px(dt)
 
-        # Prefer stadium-fixed metric gate (camera-pan invariant!) when calibrated; else pixel gate
-        if last_obs_m is not None and cur_m is not None:
-            dist_m = math.hypot(cur_m[0] - last_obs_m[0], cur_m[1] - last_obs_m[1])
-            gate_m = max(4.5, 38.0 * min(dt, 2.0) + 2.5)
-            accept = dist_m <= gate_m
-        else:
-            gate = max(55.0, max_px_per_s * min(dt, 1.5)) + 35.0
-            accept = (dist_pred <= gate) or (dist_last <= gate)
+        # Evaluate ALL candidates on frame f_o — pick the NEAREST physically plausible point!
+        best_cand: Optional[tuple[float, float, float, Optional[tuple[float, float]]]] = None  # (score, x, y, m)
+        for cx, cy, cf in frame_cands:
+            cm = _to_pitch_m(f_o, cx, cy)
+            if last_obs_m is not None and cm is not None:
+                dist_m = math.hypot(cm[0] - last_obs_m[0], cm[1] - last_obs_m[1])
+                if dist_m > gate_m:
+                    continue
+                ratio = dist_m / max(1e-3, gate_m)
+            else:
+                dist_p = min(math.hypot(cx - pred_x, cy - pred_y), math.hypot(cx - kx, cy - ky))
+                if dist_p > gate_px:
+                    continue
+                ratio = dist_p / max(1e-3, gate_px)
+            # Proximity dominates confidence: closest logical point wins over distant high-conf false positive!
+            sc = -ratio + 0.25 * cf
+            if best_cand is None or sc > best_cand[0]:
+                best_cand = (sc, cx, cy, cm)
 
-        if not accept and dt >= 0.32 and (idx_o + 1) < len(obs_frames):
-            f_nxt = obs_frames[idx_o + 1]
-            dt_n = max(1e-3, (f_nxt - f_o) / max(1.0, fps))
-            if dt_n <= 0.35:
-                nx, ny = raw_px[f_nxt]
-                nxt_m = _to_pitch_m(f_nxt, nx, ny)
-                if cur_m is not None and nxt_m is not None:
-                    if math.hypot(nxt_m[0] - cur_m[0], nxt_m[1] - cur_m[1]) <= max(4.0, 38.0 * dt_n + 1.5):
-                        accept = True
-                elif math.hypot(nx - mx, ny - my) <= max(45.0, max_px_per_s * dt_n):
-                    accept = True  # Confirmed re-lock on real ball after occlusion/cut
+        # Controlled re-lock ONLY after real loss (>= 0.35s) AND confirmed by a consistent 2nd frame
+        if best_cand is None and dt >= 0.35:
+            for cx, cy, cf in sorted(frame_cands, key=lambda c: c[2], reverse=True):
+                cm = _to_pitch_m(f_o, cx, cy)
+                if cf >= 0.22 and _has_confirming_next(f_o, idx_o, cx, cy, cm):
+                    best_cand = (0.0, cx, cy, cm)
+                    break
 
-        if not accept:
+        if best_cand is None:
             continue
+
+        _, mx, my, cur_m = best_cand
 
         # Kalman measurement update (high trust in detector when continuous, slight noise smoothing)
         alpha = 0.80 if dt <= 0.2 else 0.94
@@ -389,9 +462,9 @@ def _track_and_bridge_ball_chunk(
         if not gap_frames:
             continue
 
-        # Check if ball disappeared shielded at a carrier's feet (<= 1.6s occlusion)
+        # Check if ball disappeared shielded at a carrier's feet (<= 1.2s occlusion)
         near_a = _nearest_player(fa, xa, ya)
-        if gap_s <= 1.65 and near_a is not None and near_a[3] <= carrier_attach_px:
+        if gap_s <= 1.20 and near_a is not None and near_a[3] <= carrier_attach_px:
             carrier_tid = near_a[0]
             # Offset from carrier's footpoint at disappearance (clamped close to feet)
             off_x = max(-18.0, min(18.0, xa - near_a[1]))
@@ -420,34 +493,33 @@ def _track_and_bridge_ball_chunk(
                         ball_state[gf] = "occluded_carrier"
                     continue
 
-        # Otherwise: bidirectional interpolation for mid-air / fast passes (<= 1.35s)
-        # When calibrated, interpolate in stadium PITCH METRES and back-project through inv(H)
-        # so the ball tracks the true straight pass on the grass even during fast camera pans!
-        ma = _to_pitch_m(fa, xa, ya)
-        mb = _to_pitch_m(fb, xb, yb)
-        metric_ok = bool(ma is not None and mb is not None and math.hypot(mb[0] - ma[0], mb[1] - ma[1]) <= (38.0 * gap_s + 3.0))
-        pixel_ok = bool(math.hypot(xb - xa, yb - ya) <= max(70.0, max_px_per_s * gap_s))
-        if gap_s <= 1.35 and (metric_ok or (ma is None and pixel_ok)):
-            span = float(fb - fa)
-            for gf in gap_frames:
-                alpha = float(gf - fa) / span
-                px_interp: Optional[tuple[float, float]] = None
-                if metric_ok and ma is not None and mb is not None and frame_homographies:
-                    Hg = frame_homographies.get(gf)
-                    if Hg is not None:
-                        try:
-                            H_inv = np.linalg.inv(Hg)
-                            xm_i = ma[0] + (mb[0] - ma[0]) * alpha
-                            ym_i = ma[1] + (mb[1] - ma[1]) * alpha
-                            q_px = H_inv @ np.array([xm_i, ym_i, 1.0], dtype=np.float64)
-                            if np.isfinite(q_px).all() and abs(q_px[2]) > 1e-8:
-                                px_interp = (float(q_px[0] / q_px[2]), float(q_px[1] / q_px[2]))
-                        except np.linalg.LinAlgError:
-                            px_interp = None
-                if px_interp is None:
-                    px_interp = (xa + (xb - xa) * alpha, ya + (yb - ya) * alpha)
-                ball_px[gf] = (round(px_interp[0], 2), round(px_interp[1], 2))
-                ball_state[gf] = "interpolated"
+        # Honest short-gap linear interpolation ONLY (<= 0.75s). Longer gaps stay empty — never invent fake sky balls!
+        if gap_s <= 0.75:
+            ma = _to_pitch_m(fa, xa, ya)
+            mb = _to_pitch_m(fb, xb, yb)
+            metric_ok = bool(ma is not None and mb is not None and math.hypot(mb[0] - ma[0], mb[1] - ma[1]) <= (34.0 * gap_s + 2.5))
+            pixel_ok = bool(math.hypot(xb - xa, yb - ya) <= max(60.0, max_px_per_s * gap_s + 20.0))
+            if metric_ok or (ma is None and pixel_ok):
+                span = float(fb - fa)
+                for gf in gap_frames:
+                    alpha = float(gf - fa) / span
+                    px_interp: Optional[tuple[float, float]] = None
+                    if metric_ok and ma is not None and mb is not None and frame_homographies:
+                        Hg = frame_homographies.get(gf)
+                        if Hg is not None:
+                            try:
+                                H_inv = np.linalg.inv(Hg)
+                                xm_i = ma[0] + (mb[0] - ma[0]) * alpha
+                                ym_i = ma[1] + (mb[1] - ma[1]) * alpha
+                                q_px = H_inv @ np.array([xm_i, ym_i, 1.0], dtype=np.float64)
+                                if np.isfinite(q_px).all() and abs(q_px[2]) > 1e-8:
+                                    px_interp = (float(q_px[0] / q_px[2]), float(q_px[1] / q_px[2]))
+                            except np.linalg.LinAlgError:
+                                px_interp = None
+                    if px_interp is None:
+                        px_interp = (xa + (xb - xa) * alpha, ya + (yb - ya) * alpha)
+                    ball_px[gf] = (round(px_interp[0], 2), round(px_interp[1], 2))
+                    ball_state[gf] = "interpolated"
 
     # Tail occlusion carrier attachment (if ball vanishes right at a player's feet near end of chunk, <= 1.2s)
     last_cf = clean_frames[-1]
@@ -1038,3 +1110,290 @@ def _extract_uncalibrated_chunk_events(
         sprint_count_per90=sprint90,
     )
     return chunk_raw, windows, eff_tid, target_lab, obs_cnt
+
+
+def _catmull_rom(p0: float, p1: float, p2: float, p3: float, t: float) -> float:
+    """Evaluates a clamped Catmull-Rom spline segment between p1 and p2 at t in [0, 1]."""
+    t2 = t * t
+    t3 = t2 * t
+    val = 0.5 * (
+        (2.0 * p1)
+        + (-p0 + p2) * t
+        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * t2
+        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * t3
+    )
+    # Clamp strictly within slightly padded endpoints to prevent curve overshoot
+    lo, hi = min(p1, p2), max(p1, p2)
+    pad = max(0.35, 0.18 * (hi - lo))
+    return float(max(lo - pad, min(hi + pad, val)))
+
+
+def interpolate_global_ball_spline(
+    ball_m: dict[int, tuple[float, float]],
+    timeline: list[int],
+    *,
+    fps: float,
+    max_gap_s: float = 0.75,
+) -> dict[int, tuple[float, float]]:
+    """Global post-chunk Catmull-Rom spline bridge across chunk boundaries in pitch metres."""
+    if not ball_m:
+        return {}
+    out: dict[int, tuple[float, float]] = dict(ball_m)
+    keys = sorted(out.keys())
+    tl = sorted(set(int(f) for f in timeline))
+    if len(keys) < 2 or not tl:
+        return out
+
+    for i in range(len(keys) - 1):
+        fa, fb = keys[i], keys[i + 1]
+        if fb - fa <= 1:
+            continue
+        gap_s = (fb - fa) / max(1.0, fps)
+        if gap_s > max_gap_s:
+            continue
+        xa, ya = out[fa]
+        xb, yb = out[fb]
+        if math.hypot(xb - xa, yb - ya) > (38.0 * gap_s + 3.5):
+            continue
+        # Neighbor control points (use endpoint reflection when near boundary or large neighbor gap)
+        if i > 0 and (fa - keys[i - 1]) / max(1.0, fps) <= 1.2:
+            x0, y0 = out[keys[i - 1]]
+        else:
+            x0, y0 = xa, ya
+        if i + 2 < len(keys) and (keys[i + 2] - fb) / max(1.0, fps) <= 1.2:
+            x3, y3 = out[keys[i + 2]]
+        else:
+            x3, y3 = xb, yb
+
+        span = float(fb - fa)
+        for gf in tl:
+            if fa < gf < fb and gf not in out:
+                t = float(gf - fa) / span
+                xm = max(-54.0, min(54.0, _catmull_rom(x0, xa, xb, x3, t)))
+                ym = max(-35.5, min(35.5, _catmull_rom(y0, ya, yb, y3, t)))
+                out[gf] = (xm, ym)
+    return dict(sorted(out.items()))
+
+
+def extract_pass_chains(
+    pitch_df: pd.DataFrame,
+    ball_m: dict[int, tuple[float, float]],
+    team_map: dict[int, str],
+    *,
+    fps: float,
+    eff_fps: float,
+    min_dwell_s: float = 0.24,
+) -> tuple[list[dict[str, Any]], dict[int, tuple[int, str]]]:
+    """Build global possession ownership & numbered attack buildup chains (pass / carry / shot).
+
+    Returns:
+      - pass_chains: list of serialized chain dicts ready for 2D overlay, static attack map & JSON report
+      - owner_by_f: dict[frame] -> (track_id, team) for confirmed ownership frames
+    """
+    if pitch_df is None or pitch_df.empty or not ball_m:
+        return [], {}
+
+    p_by_f: dict[int, pd.DataFrame] = {int(f): g for f, g in pitch_df.groupby("frame")}
+    own_frames = sorted(set(p_by_f.keys()) & set(ball_m.keys()))
+    if not own_frames:
+        return [], {}
+
+    # 1. Raw closest outfield player within 2.3m (exclude referees)
+    raw_owners: list[tuple[int, int, str, float, float, float]] = []  # (f, tid, team, xm, ym, dist_m)
+    for f in own_frames:
+        grp = p_by_f[f]
+        cand = grp[grp["track_id"].map(lambda t: team_map.get(int(t), "other") in ("home", "away"))]
+        if cand.empty:
+            continue
+        bx, by = ball_m[f]
+        xs = cand["x"].to_numpy(dtype=np.float64)
+        ys = cand["y"].to_numpy(dtype=np.float64)
+        dm = np.hypot(xs - bx, ys - by)
+        i_min = int(np.argmin(dm))
+        if float(dm[i_min]) <= 2.35:
+            tid = int(cand["track_id"].iloc[i_min])
+            tm = team_map.get(tid, "home")
+            raw_owners.append((f, tid, tm, float(xs[i_min]), float(ys[i_min]), float(dm[i_min])))
+
+    if not raw_owners:
+        return [], {}
+
+    # 2. Confirm ownership only when held >= min_dwell_s (0.24s) OR sharp one-touch pass deflection
+    min_dwell_f = max(3, int(round(min_dwell_s * max(1.0, eff_fps))))
+    max_run_gap_f = max(3, int(round(0.35 * max(1.0, fps))))
+    runs: list[list[tuple[int, int, str, float, float, float]]] = []
+    cur_run: list[tuple[int, int, str, float, float, float]] = [raw_owners[0]]
+    for item in raw_owners[1:]:
+        if item[1] == cur_run[-1][1] and (item[0] - cur_run[-1][0]) <= max_run_gap_f:
+            cur_run.append(item)
+        else:
+            runs.append(cur_run)
+            cur_run = [item]
+    runs.append(cur_run)
+
+    confirmed_runs: list[dict[str, Any]] = []
+    owner_by_f: dict[int, tuple[int, str]] = {}
+    for run in runs:
+        dur_s = (run[-1][0] - run[0][0]) / max(1.0, fps)
+        if len(run) >= min_dwell_f and dur_s >= (min_dwell_s * 0.85):
+            for r in run:
+                owner_by_f[r[0]] = (r[1], r[2])
+            confirmed_runs.append({
+                "tid": run[0][1],
+                "team": run[0][2],
+                "f_start": run[0][0],
+                "f_end": run[-1][0],
+                "xy_start": (run[0][3], run[0][4]),
+                "xy_end": (run[-1][3], run[-1][4]),
+            })
+
+    if not confirmed_runs:
+        return [], owner_by_f
+
+    # 3. Merge consecutive runs by the exact same player (brief blip <= 0.9s)
+    merged: list[dict[str, Any]] = [confirmed_runs[0]]
+    for cr in confirmed_runs[1:]:
+        prev = merged[-1]
+        if cr["tid"] == prev["tid"] and ((cr["f_start"] - prev["f_end"]) / max(1.0, fps)) <= 0.9:
+            prev["f_end"] = cr["f_end"]
+            prev["xy_end"] = cr["xy_end"]
+        else:
+            merged.append(cr)
+
+    # Infer attack direction per team (+1 -> +X, -1 -> -X)
+    atk_dir: dict[str, int] = {"home": 1, "away": -1}
+    h_xs = [float(r.x) for r in pitch_df.itertuples(index=False) if team_map.get(int(r.track_id)) == "home"]
+    a_xs = [float(r.x) for r in pitch_df.itertuples(index=False) if team_map.get(int(r.track_id)) == "away"]
+    if h_xs and a_xs:
+        atk_dir["home"] = 1 if float(np.mean(h_xs)) <= float(np.mean(a_xs)) else -1
+        atk_dir["away"] = -atk_dir["home"]
+
+    # Helper: detect fast ball strike toward goal after a run ends (shot segment)
+    bm_sorted = sorted(ball_m.keys())
+
+    def _detect_shot_after(f_end: int, team: str, xy_end: tuple[float, float]) -> Optional[tuple[int, tuple[float, float], float]]:
+        sign = atk_dir.get(team, 1)
+        if sign * xy_end[0] < 10.0:
+            return None
+        for idx_b in range(len(bm_sorted) - 1):
+            f0, f1 = bm_sorted[idx_b], bm_sorted[idx_b + 1]
+            if f0 < f_end - 2 or (f0 - f_end) / max(1.0, fps) > 0.7:
+                continue
+            dt = (f1 - f0) / max(1.0, fps)
+            if dt <= 0.0 or dt > 0.45:
+                continue
+            bx0, by0 = ball_m[f0]
+            bx1, by1 = ball_m[f1]
+            vx, vy = (bx1 - bx0) / dt, (by1 - by0) / dt
+            if math.hypot(vx, vy) >= 14.0 and sign * vx > 3.0:
+                t_g = (sign * 52.5 - bx0) / vx
+                if t_g > 0.0:
+                    yg = by0 + vy * t_g
+                    if abs(yg) <= 10.5:
+                        end_pt = (float(sign * 52.5), float(max(-7.5, min(7.5, yg))))
+                        return f1, end_pt, math.hypot(end_pt[0] - xy_end[0], end_pt[1] - xy_end[1])
+        return None
+
+    # 4. Build Attack Buildup Chains (pass -> solid, carry >= 2.8m -> dotted, shot -> dashed)
+    chains: list[dict[str, Any]] = []
+    cur_chain: Optional[dict[str, Any]] = None
+
+    def _flush_chain(ended_by: str, f_end_c: int) -> None:
+        nonlocal cur_chain
+        if cur_chain is None:
+            return
+        passes_n = sum(1 for s in cur_chain["segments"] if s["type"] == "pass")
+        has_shot = any(s["type"] == "shot" for s in cur_chain["segments"])
+        if passes_n >= 1 or has_shot:
+            cur_chain["ended_by"] = ended_by
+            cur_chain["end_frame"] = int(f_end_c)
+            cur_chain["end_sec"] = round(f_end_c / max(1.0, fps), 2)
+            cur_chain["passes_count"] = passes_n
+            cur_chain["total_distance_m"] = round(sum(float(s["length_m"]) for s in cur_chain["segments"]), 1)
+            sign_c = atk_dir.get(cur_chain["team"], 1)
+            sx0 = cur_chain["segments"][0]["from_xy_m"][0]
+            ex0 = cur_chain["segments"][-1]["to_xy_m"][0]
+            cur_chain["progressive_distance_m"] = round(float(sign_c * (ex0 - sx0)), 1)
+            chains.append(cur_chain)
+        cur_chain = None
+
+    for idx_r, r in enumerate(merged):
+        if cur_chain is None:
+            cur_chain = {
+                "chain_id": len(chains) + 1,
+                "team": r["team"],
+                "start_frame": int(r["f_start"]),
+                "end_frame": int(r["f_end"]),
+                "start_sec": round(r["f_start"] / max(1.0, fps), 2),
+                "end_sec": round(r["f_end"] / max(1.0, fps), 2),
+                "ended_by": "end_of_clip",
+                "passes_count": 0,
+                "total_distance_m": 0.0,
+                "progressive_distance_m": 0.0,
+                "segments": [],
+            }
+        # Carry / run with the ball (>= 2.8m)
+        carry_len = math.hypot(r["xy_end"][0] - r["xy_start"][0], r["xy_end"][1] - r["xy_start"][1])
+        if carry_len >= 2.8:
+            cur_chain["segments"].append({
+                "seq": None,
+                "type": "carry",
+                "frame_start": int(r["f_start"]),
+                "frame_end": int(r["f_end"]),
+                "from_tid": int(r["tid"]),
+                "to_tid": int(r["tid"]),
+                "from_xy_m": [round(r["xy_start"][0], 2), round(r["xy_start"][1], 2)],
+                "to_xy_m": [round(r["xy_end"][0], 2), round(r["xy_end"][1], 2)],
+                "length_m": round(carry_len, 1),
+            })
+
+        # Check transition to next confirmed run
+        nxt = merged[idx_r + 1] if (idx_r + 1) < len(merged) else None
+        shot_hit = _detect_shot_after(r["f_end"], r["team"], r["xy_end"])
+        if shot_hit is not None and (nxt is None or nxt["f_start"] >= shot_hit[0] - 2):
+            cur_chain["segments"].append({
+                "seq": None,
+                "type": "shot",
+                "frame_start": int(r["f_end"]),
+                "frame_end": int(shot_hit[0]),
+                "from_tid": int(r["tid"]),
+                "to_tid": None,
+                "from_xy_m": [round(r["xy_end"][0], 2), round(r["xy_end"][1], 2)],
+                "to_xy_m": [round(shot_hit[1][0], 2), round(shot_hit[1][1], 2)],
+                "length_m": round(shot_hit[2], 1),
+            })
+            _flush_chain("shot", shot_hit[0])
+            continue
+
+        if nxt is None:
+            _flush_chain("end_of_clip", r["f_end"])
+            break
+
+        gap_s = (nxt["f_start"] - r["f_end"]) / max(1.0, fps)
+        if gap_s > 4.2:
+            _flush_chain("end_of_clip", r["f_end"])
+            continue
+
+        if nxt["team"] == r["team"]:
+            p_len = math.hypot(nxt["xy_start"][0] - r["xy_end"][0], nxt["xy_start"][1] - r["xy_end"][1])
+            if p_len >= 1.5:
+                seq_num = sum(1 for s in cur_chain["segments"] if s["type"] == "pass") + 1
+                cur_chain["segments"].append({
+                    "seq": seq_num,
+                    "type": "pass",
+                    "frame_start": int(r["f_end"]),
+                    "frame_end": int(nxt["f_start"]),
+                    "from_tid": int(r["tid"]),
+                    "to_tid": int(nxt["tid"]),
+                    "from_xy_m": [round(r["xy_end"][0], 2), round(r["xy_end"][1], 2)],
+                    "to_xy_m": [round(nxt["xy_start"][0], 2), round(nxt["xy_start"][1], 2)],
+                    "length_m": round(p_len, 1),
+                })
+        else:
+            _flush_chain("turnover", r["f_end"])
+
+    # Re-index chain_ids cleanly
+    for idx_c, ch in enumerate(chains):
+        ch["chain_id"] = idx_c + 1
+
+    return chains, owner_by_f

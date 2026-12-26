@@ -1272,6 +1272,92 @@ def test_metric_pitch_reid_gate_rejects_distant_same_kit_teammate():
     assert int((stitched["track_id"] == 8).sum()) == 20
 
 
+def test_global_ball_spline_pass_chains_and_attack_map(tmp_path):
+    """Verify cross-chunk Catmull-Rom ball spline, numbered pass chains, turnover reset, and attack_map.png."""
+    import pandas as pd
+    from modules.cv.step_05_chunked_video_orchestration.cv.events import (
+        extract_pass_chains,
+        interpolate_global_ball_spline,
+    )
+    from modules.cv.step_05_chunked_video_orchestration.cv.tactical_2d import render_static_attack_map
+
+    # 1. Global spline bridges a 0.8s gap smoothly without overshoot
+    sparse_bm = {0: (0.0, 0.0), 5: (4.0, 2.0), 25: (14.0, 4.0), 30: (18.0, 5.0)}
+    filled = interpolate_global_ball_spline(sparse_bm, list(range(31)), fps=25.0, max_gap_s=1.45)
+    assert 15 in filled
+    assert 4.0 < filled[15][0] < 14.0
+    assert 1.5 < filled[15][1] < 4.5
+
+    # 2. Extract 2-pass buildup chain (home #1 -> home #2 -> home #3), then turnover to away #10
+    p_rows = []
+    b_map = {}
+    team_map = {1: "home", 2: "home", 3: "home", 10: "away"}
+    # Home #1 holds ball at (0, 0) frames 0..10
+    for f in range(0, 11):
+        p_rows.append((f, 1, 0.0, 0.0, "person"))
+        b_map[f] = (0.2, 0.0)
+    # Home #2 holds ball at (12, 6) frames 20..32 (pass 1)
+    for f in range(20, 33):
+        p_rows.append((f, 2, 12.0 + (f - 20) * 0.35, 6.0, "person"))
+        b_map[f] = (12.0 + (f - 20) * 0.35 + 0.2, 6.0)
+    # Home #3 holds ball at (28, -2) frames 42..52 (pass 2)
+    for f in range(42, 53):
+        p_rows.append((f, 3, 28.0, -2.0, "person"))
+        b_map[f] = (28.2, -2.0)
+    # Turnover to away #10 at (31, -2) frames 62..72
+    for f in range(62, 73):
+        p_rows.append((f, 10, 31.0, -2.0, "person"))
+        b_map[f] = (31.2, -2.0)
+
+    pitch_df = pd.DataFrame(p_rows, columns=["frame", "track_id", "x", "y", "cls"])
+    chains, owners = extract_pass_chains(pitch_df, b_map, team_map, fps=25.0, eff_fps=25.0)
+    assert len(chains) == 1
+    assert chains[0]["team"] == "home"
+    assert chains[0]["passes_count"] == 2
+    assert chains[0]["ended_by"] == "turnover"
+    assert chains[0]["total_distance_m"] > 20.0
+    assert any(s["type"] == "carry" for s in chains[0]["segments"])
+    assert 5 in owners and owners[5][0] == 1
+    assert 65 in owners and owners[65][0] == 10
+
+    # 3. Render static attack_map.png
+    out_png = tmp_path / "attack_map.png"
+    ok = render_static_attack_map(chain=chains[0], out_png=out_png, player_name="Test Mid")
+    assert ok is True
+    assert out_png.is_file() and out_png.stat().st_size > 15000
+
+
+def test_ball_tracker_picks_nearest_plausible_candidate_and_rejects_jump():
+    """Verify tight 1-frame kinematic gate picks the closest plausible ball over a distant high-conf false positive."""
+    import pandas as pd
+    from modules.cv.step_05_chunked_video_orchestration.cv.events import _track_and_bridge_ball_chunk
+
+    rows = [
+        # Frame 0: clear true ball at (100, 300)
+        (0, 95, 295, 105, 305, 0.85, "ball"),
+        # Frame 1: BOTH distant high-conf white sock (360, 120, conf=0.88) AND close faint true ball (110, 302, conf=0.18)
+        (1, 355, 115, 365, 125, 0.88, "ball"),
+        (1, 105, 297, 115, 307, 0.18, "ball"),
+        # Frame 2: ONLY impossible distant false positive (500, 100, conf=0.92) -> MUST BE REJECTED & bridged!
+        (2, 495, 95, 505, 105, 0.92, "ball"),
+        # Frame 3: true ball continues smoothly at (130, 305)
+        (3, 125, 300, 135, 310, 0.80, "ball"),
+    ]
+    balls_df = pd.DataFrame(rows, columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls"])
+    empty_tracks = pd.DataFrame(columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls", "track_id"])
+
+    clean_px, _, clean_state = _track_and_bridge_ball_chunk(
+        balls_df, empty_tracks, fps=30.0, eff_fps=30.0, med_h_px=55.0, frame_homographies=None, all_frames=[0, 1, 2, 3]
+    )
+    # Frame 1 MUST choose the close (110, 302) candidate, NOT the distant 0.88 false positive!
+    assert abs(clean_px[1][0] - 110.0) < 12.0
+    assert abs(clean_px[1][1] - 302.0) < 12.0
+    # Frame 2 MUST be bridged smoothly between frame 1 and frame 3 (never jumping to x=500!)
+    assert 108.0 < clean_px[2][0] < 132.0
+    assert clean_state[2] == "interpolated"
+
+
+
 
 
 

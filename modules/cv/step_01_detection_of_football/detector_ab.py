@@ -38,7 +38,7 @@ class YoloDetector:
         resolution: int = 640,
         device: str = "auto",
         person_conf: float = 0.12,
-        ball_conf: float = 0.12,
+        ball_conf: float = 0.15,
         batch: int = 8,
     ):
         self.model_name = model_name

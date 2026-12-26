@@ -1,0 +1,22 @@
+[
+  {
+    "label": "CV_Task.mkv",
+    "tag": "fast-pan-smoke-airborne",
+    "path": "apps/backend/data/jobs/b3a112f5619f/source.mkv"
+  },
+  {
+    "label": "08fd33_0.mp4",
+    "tag": "neon-vs-white-wide",
+    "path": "apps/backend/data/jobs/88efcbcb25b8/source.mp4"
+  },
+  {
+    "label": "brazil_vs_france_part_01.mp4",
+    "tag": "classic-broadcast-p1",
+    "path": "apps/backend/data/jobs/f9e3a1ee7dde/source.mp4"
+  },
+  {
+    "label": "brazil_vs_france_part_02.mp4",
+    "tag": "classic-broadcast-p2",
+    "path": "apps/backend/data/jobs/aca7d9080ac0/source.mp4"
+  }
+]

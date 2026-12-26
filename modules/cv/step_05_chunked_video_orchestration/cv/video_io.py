@@ -249,37 +249,79 @@ def _draw_track_overlay(
     target_only: bool = False,
     clean_ball_xy: Optional[tuple[float, float, str]] = None,
     use_clean_ball: bool = False,
+    ball_trail: Optional[list[tuple[float, float]]] = None,
+    owner_tid: Optional[int] = None,
+    active_pass_arrow: Optional[tuple[tuple[float, float], tuple[float, float]]] = None,
 ) -> np.ndarray:
     canvas = frame.copy()
     for row in boxes_df.itertuples(index=False):
         tid = int(row.track_id)
         is_target = highlight_track_id is not None and tid == highlight_track_id
+        is_owner = owner_tid is not None and tid == owner_tid
         if target_only and not is_target:
+            # Draw sleek feet-ring only for non-target active ball owner (keeps broadcast clean!)
+            if is_owner:
+                x1, y1, x2, y2 = int(row.x1), int(row.y1), int(row.x2), int(row.y2)
+                cx_f, cy_f = (x1 + x2) // 2, y2
+                rx = max(10, int((x2 - x1) * 0.55))
+                ry = max(5, int(rx * 0.42))
+                cv2.ellipse(canvas, (cx_f, cy_f), (rx, ry), 0, 0, 360, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.putText(canvas, "OWN", (cx_f - 16, max(14, y1 - 5)), cv2.FONT_HERSHEY_SIMPLEX, 0.42, (255, 255, 255), 2, cv2.LINE_AA)
             continue
         x1, y1, x2, y2 = int(row.x1), int(row.y1), int(row.x2), int(row.y2)
         col = (16, 185, 129) if is_target else (colour_map.get(tid, (210, 220, 230)) if colour_map else (210, 220, 230))
         thick = 3 if is_target else 2
         cv2.rectangle(canvas, (x1, y1), (x2, y2), col, thick)
-        label = f"TARGET #{tid}" if is_target else f"#{tid}"
+        if is_owner:
+            cx_f, cy_f = (x1 + x2) // 2, y2
+            rx = max(11, int((x2 - x1) * 0.58))
+            ry = max(5, int(rx * 0.42))
+            cv2.ellipse(canvas, (cx_f, cy_f), (rx, ry), 0, 0, 360, (255, 255, 255), 2, cv2.LINE_AA)
+        label = (f"TARGET #{tid}" if is_target else f"#{tid}") + (" • OWN" if is_owner and is_target else (" OWN" if is_owner else ""))
         (tw, th), _ = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.55 if is_target else 0.45, 2 if is_target else 1)
         ty = max(th + 6, y1 - 4)
         cv2.rectangle(canvas, (x1, ty - th - 4), (x1 + tw + 8, ty + 2), col, -1)
         cv2.putText(canvas, label, (x1 + 4, ty - 2), cv2.FONT_HERSHEY_SIMPLEX, 0.55 if is_target else 0.45, (15, 23, 42), 2 if is_target else 1, cv2.LINE_AA)
+
+    # Optional crisp pass arrow connecting passer -> receiver at pass moment
+    if active_pass_arrow is not None:
+        p0, p1 = active_pass_arrow
+        pt0 = (int(round(p0[0])), int(round(p0[1])))
+        pt1 = (int(round(p1[0])), int(round(p1[1])))
+        d_pa = math.hypot(pt1[0] - pt0[0], pt1[1] - pt0[1])
+        if d_pa >= 18.0:
+            tip_f = min(0.28, 15.0 / d_pa)
+            cv2.arrowedLine(canvas, pt0, pt1, (20, 24, 32), 5, cv2.LINE_AA, tipLength=tip_f)
+            cv2.arrowedLine(canvas, pt0, pt1, (255, 255, 255), 2, cv2.LINE_AA, tipLength=tip_f)
+
+    # Smooth red ribbon ball trail (like broadcast TV graphics)
+    if ball_trail and len(ball_trail) >= 2:
+        n_tr = len(ball_trail)
+        for k in range(1, n_tr):
+            a_t = k / float(n_tr)
+            pa = (int(round(ball_trail[k - 1][0])), int(round(ball_trail[k - 1][1])))
+            pb = (int(round(ball_trail[k][0])), int(round(ball_trail[k][1])))
+            if (pa[0] - pb[0]) ** 2 + (pa[1] - pb[1]) ** 2 > 220 ** 2:
+                continue
+            col_tr = (int(25 * (1 - a_t)), int(45 * a_t), int(145 + 110 * a_t))
+            cv2.line(canvas, pa, pb, col_tr, max(1, int(round(1.5 + 3.0 * a_t))), cv2.LINE_AA)
 
     if use_clean_ball or clean_ball_xy is not None:
         if clean_ball_xy is not None:
             cx, cy = int(round(clean_ball_xy[0])), int(round(clean_ball_xy[1]))
             b_state = clean_ball_xy[2]
             if b_state == "occluded_carrier":
-                # Soft amber ring indicating ball shielded/occluded at carrier's feet
-                cv2.circle(canvas, (cx, cy), 10, (0, 175, 255), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 12, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 8, (0, 175, 255), 2, cv2.LINE_AA)
                 cv2.circle(canvas, (cx, cy), 3, (0, 195, 255), -1, cv2.LINE_AA)
             elif b_state == "interpolated":
-                cv2.circle(canvas, (cx, cy), 8, (0, 220, 255), 2, cv2.LINE_AA)
-                cv2.circle(canvas, (cx, cy), 3, (0, 235, 255), -1, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 11, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 7, (50, 75, 245), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 3, (255, 255, 255), -1, cv2.LINE_AA)
             else:
-                cv2.circle(canvas, (cx, cy), 9, (0, 235, 255), 2, cv2.LINE_AA)
-                cv2.circle(canvas, (cx, cy), 3, (0, 255, 255), -1, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 12, (255, 255, 255), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 8, (0, 235, 255), 2, cv2.LINE_AA)
+                cv2.circle(canvas, (cx, cy), 4, (0, 255, 255), -1, cv2.LINE_AA)
     else:
         for brow in ball_df.itertuples(index=False):
             cx, cy = int((brow.x1 + brow.x2) / 2), int((brow.y1 + brow.y2) / 2)
