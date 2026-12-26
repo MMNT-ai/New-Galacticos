@@ -19,12 +19,13 @@ import pandas as pd
 import torch
 
 ROOT = Path(__file__).resolve().parents[1]
-if str(ROOT) not in sys.path:
-    sys.path.insert(0, str(ROOT))
-if str(ROOT / "pitch-replay" / "src") not in sys.path:
-    sys.path.insert(0, str(ROOT / "pitch-replay" / "src"))
-if str(ROOT / "pitch-replay") not in sys.path:
-    sys.path.insert(0, str(ROOT / "pitch-replay"))
+for _p in (str(ROOT / "apps"), str(ROOT)):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+if str(ROOT / "modules" / "cv" / "step_04_event_extraction_and_41_features" / "pitch_replay" / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "modules" / "cv" / "step_04_event_extraction_and_41_features" / "pitch_replay" / "src"))
+if str(ROOT / "modules" / "cv" / "step_04_event_extraction_and_41_features" / "pitch_replay") not in sys.path:
+    sys.path.insert(0, str(ROOT / "modules" / "cv" / "step_04_event_extraction_and_41_features" / "pitch_replay"))
 
 from backend.app.services import cv_service  # noqa: E402
 from backend.app.services.ml_service import MLScoutingService  # noqa: E402
@@ -172,7 +173,7 @@ def bench_end_to_end_30s(clip: Path) -> dict:
 
 def main() -> None:
     clip = ROOT / "data" / "sample_videos" / "08fd33_0.mp4"
-    cal_path = ROOT / "pitch-replay" / "build" / "cal_08fd33.json"
+    cal_path = ROOT / "modules" / "cv" / "step_04_event_extraction_and_41_features" / "pitch_replay" / "build" / "cal_08fd33.json"
     pitch_weights = ROOT / "backend" / "data" / "models" / "football-pitch-detection.pt"
 
     out = {

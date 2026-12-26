@@ -44,7 +44,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8010/api/players/similar `
 Run the scouting features contract test suite:
 
 ```powershell
-& "W:\Football Project\ML Project\.venv\Scripts\python.exe" -m pytest `
+& "W:\Football Project\.venv\Scripts\python.exe" -m pytest `
   pitch-replay/tests/test_scouting_features.py -v
 ```
 
@@ -57,7 +57,7 @@ Open `pitch-replay/tests/test_scouting_features.py` and inspect `test_zero_denom
 Run the pitch calibration tests and full 25-test regression suite:
 
 ```powershell
-& "W:\Football Project\ML Project\.venv\Scripts\python.exe" -m pytest `
+& "W:\Football Project\.venv\Scripts\python.exe" -m pytest `
   backend/tests/test_new_galacticos_api.py `
   pitch-replay/tests/test_scouting_features.py `
   pitch-replay/tests/extract/test_auto_pitch.py -v

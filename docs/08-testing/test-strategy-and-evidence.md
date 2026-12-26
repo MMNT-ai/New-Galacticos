@@ -20,7 +20,7 @@ Quality assurance spans four layers:
 
 ### Command Executed
 ```powershell
-& "W:\Football Project\ML Project\.venv\Scripts\python.exe" -m pytest `
+& "W:\Football Project\.venv\Scripts\python.exe" -m pytest `
   backend/tests/test_new_galacticos_api.py `
   pitch-replay/tests/test_scouting_features.py `
   pitch-replay/tests/extract/test_auto_pitch.py -v --tb=short

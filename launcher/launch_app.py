@@ -19,7 +19,7 @@ from tkinter import messagebox
 
 LAUNCHER_DIR = Path(__file__).resolve().parent
 ROOT_DIR = LAUNCHER_DIR.parent
-FRONTEND_DIR = ROOT_DIR / "frontend"
+FRONTEND_DIR = ROOT_DIR / "apps" / "frontend"
 LOGS_DIR = LAUNCHER_DIR / "logs"
 PIDS_FILE = LAUNCHER_DIR / "pids.json"
 
@@ -80,6 +80,9 @@ def _start_backend() -> int:
     py = _resolve_python()
     env = os.environ.copy()
     env["PYTHONUNBUFFERED"] = "1"
+    existing_pp = env.get("PYTHONPATH", "")
+    pp_entries = f"{ROOT_DIR}{os.pathsep}{ROOT_DIR / 'apps'}"
+    env["PYTHONPATH"] = f"{pp_entries}{os.pathsep}{existing_pp}" if existing_pp else pp_entries
     proc = subprocess.Popen(
         [
             py,

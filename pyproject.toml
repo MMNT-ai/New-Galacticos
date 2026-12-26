@@ -1,0 +1,8 @@
+[tool.pytest.ini_options]
+pythonpath = [".", "apps"]
+testpaths = [
+    "apps/backend/tests/test_new_galacticos_api.py",
+    "modules/cv/step_04_event_extraction_and_41_features/pitch_replay/tests/test_scouting_features.py",
+]
+addopts = "-m 'not network and not models'"
+markers = ["models: runs downloaded model weights (opt in)", "network: downloads open tracking data (opt in)", "slow: renderer performance check"]

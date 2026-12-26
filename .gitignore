@@ -2,8 +2,10 @@
 .env
 .env.*
 !.env.example
-frontend/.env.local
-frontend/.env.*.local
+*.local.json
+apps/backend/data/ai_config.local.json
+apps/frontend/.env.local
+apps/frontend/.env.*.local
 
 # Python caches & virtual environments
 __pycache__/
@@ -18,16 +20,16 @@ venv/
 
 # Node.js & Next.js build artifacts
 node_modules/
-frontend/node_modules/
-frontend/.next/
-frontend/out/
-frontend/tsconfig.tsbuildinfo
+apps/frontend/node_modules/
+apps/frontend/.next/
+apps/frontend/out/
+apps/frontend/tsconfig.tsbuildinfo
 npm-debug.log*
 
 # Runtime CV Job Outputs & Large Pretrained Weights (>100 MB GitHub limit)
-backend/data/jobs/
-backend/data/models/*.pt
-backend/data/models/*.onnx
+apps/backend/data/jobs/
+apps/backend/data/models/*.pt
+apps/backend/data/models/*.onnx
 data/models/
 *.safetensors
 *.ckpt
@@ -39,6 +41,7 @@ launcher/pids.json
 launcher/logs/
 
 # Local-Only Defense Copy & Intermediate Presentation Build Renders (DRY / Single Source of Truth)
+Archive/
 depi project/
 presentation/working/
 presentation/final/

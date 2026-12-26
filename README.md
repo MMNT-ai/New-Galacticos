@@ -5,11 +5,11 @@
 
 *Replacing manual scouting guesswork with calibrated player evaluation, video-to-stats telemetry, and conversational squad intelligence.*
 
-[![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%C2%B7_31_Endpoints-009688?style=for-the-badge&logo=fastapi&logoColor=white)](backend/app/main.py)
-[![Next.js 15](https://img.shields.io/badge/Frontend-Next.js_15_App_Router-10172A?style=for-the-badge&logo=next.js&logoColor=white)](frontend/package.json)
-[![PyTorch CUDA](https://img.shields.io/badge/ML%2FDL_%26_CV-PyTorch_CUDA_12.6-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white)](ML%20Project/src/dl_models.py)
-[![LiteLLM](https://img.shields.io/badge/AI_Agency-LiteLLM_%2B_Local_RAG-6B5CE0?style=for-the-badge)](backend/app/services/conversational_agent.py)
-[![Tests](https://img.shields.io/badge/Tests-23%2F23_Passing-5F9C00?style=for-the-badge)](backend/tests/test_new_galacticos_api.py)
+[![FastAPI](https://img.shields.io/badge/Backend-FastAPI_%C2%B7_31_Endpoints-009688?style=for-the-badge&logo=fastapi&logoColor=white)](apps/backend/app/main.py)
+[![Next.js 15](https://img.shields.io/badge/Frontend-Next.js_15_App_Router-10172A?style=for-the-badge&logo=next.js&logoColor=white)](apps/frontend/package.json)
+[![PyTorch CUDA](https://img.shields.io/badge/ML%2FDL_%26_CV-PyTorch_CUDA_12.6-EE4C2C?style=for-the-badge&logo=pytorch&logoColor=white)](modules/ml_dl/src/dl_models.py)
+[![LiteLLM](https://img.shields.io/badge/AI_Agency-LiteLLM_%2B_Local_RAG-6B5CE0?style=for-the-badge)](modules/agent_rag/README.md)
+[![Tests](https://img.shields.io/badge/Tests-23%2F23_Passing-5F9C00?style=for-the-badge)](apps/backend/tests/test_new_galacticos_api.py)
 [![License: MIT](https://img.shields.io/badge/License-MIT-3776AB?style=for-the-badge)](LICENSE)
 
 [**The Problem & Solution**](#-the-problem--our-solution) · [**Live Platform**](#-live-platform-showcase) · [**ML / DL Engine**](#-ml--dl-scouting-engine-verified-benchmarks) · [**Broadcast CV Studio**](#-broadcast-computer-vision-studio) · [**AI Scouting Agency**](#-conversational-ai-scouting-agency--local-rag) · [**Quick Start**](#-quick-start)
@@ -102,9 +102,10 @@ Engineered for sporting directors and coaches who want grounded, instant answers
 
 | Resource | Link | Description |
 | :--- | :--- | :--- |
+| **Architecture & Debug Guide** | [`ARCHITECTURE_AND_DEBUG_GUIDE.md`](ARCHITECTURE_AND_DEBUG_GUIDE.md) | System map, fault-localization playbook ("where to look when it breaks"), verified bug/debt register & `python scripts/project_doctor.py` |
 | **83-Page Engineering Monograph (PDF)** | [`docs/New_Galacticos_Complete_Technical_Reference.pdf`](docs/New_Galacticos_Complete_Technical_Reference.pdf) | Complete O'Reilly-style technical book covering ML/DL math, CV geometry, Agent/RAG architecture, live screenshots & engineering postmortems |
 | **Full Engineering Docs & OpenAPI 3.1** | [`docs/index.md`](docs/index.md) · [`openapi.yaml`](docs/04-api/openapi.yaml) | 12 structured arc42/engineering sections, STRIDE threat model, 41-feature MNAR specification & 31 REST API schemas |
-| **ML / DL Training Notebooks** | [`ML Project/notebooks/`](ML%20Project/notebooks/) | Ordered `01_Data_Preprocessing` → `04_U23_Breakout_Detector` notebooks + PyTorch `src/dl_models.py` & `src/preprocessing.py` ([Module Guide](ML%20Project/README.md)) |
+| **ML / DL Training Notebooks** | [`modules/ml_dl/notebooks/`](modules/ml_dl/notebooks/) | Ordered `01_Data_Preprocessing` → `04_U23_Breakout_Detector` notebooks + PyTorch `src/dl_models.py` & `src/preprocessing.py` ([Module Guide](modules/ml_dl/README.md)) |
 | **Product Storytelling Pitch Deck** | [`presentation/New_Galacticos_DEPI_Story.pptx`](presentation/New_Galacticos_DEPI_Story.pptx) | 14-slide editable Light Mode product deck with native transitions, 84 interactive chapter links & 1-click stealth platform launcher ([Presenter Script](presentation/PRESENTATION_DEFENSE_SCRIPT_EG_AR.md)) |
 
 <div align="center">
@@ -118,19 +119,24 @@ Engineered for sporting directors and coaches who want grounded, instant answers
 ## Repository Structure
 
 ```text
-New Galacticos/
+Football Project/
 ├── .github/workflows/ci.yml        # GitHub Actions CI (Python syntax, README link audit, Next.js TypeScript check)
+├── pyproject.toml                  # Root pytest discovery (pythonpath = [".", "apps"])
 ├── .env.example                    # Secret-safe environment template (LiteLLM / NVIDIA NIM + ports 8010/3010)
 ├── LICENSE                         # MIT License
 ├── requirements.txt                # Unified Python dependencies (ML, DL, CV, LiteLLM, FastAPI)
-├── backend/                        # Modular FastAPI service: core/, 5 domain routers/, schemas/, services/agent/ & 18 tests
-├── frontend/                       # Next.js 15 App Router UI (/, /players, /agent, /studio, /analyze)
-├── ML Project/                     # notebooks/ (01..04), src/ (preprocessing, dl_models, inference), scripts/ & artifacts/
-├── pitch-replay/                   # Tracking, 32-KP homography, 41-col feature builder & 5 unit tests
+├── apps/
+│   ├── backend/                    # Modular FastAPI API: core/, 5 routers/, schemas/, repository/ & 18 tests
+│   └── frontend/                   # Next.js 15 App Router UI (/, /players, /agent, /studio, /analyze)
+├── modules/
+│   ├── ml_dl/                      # notebooks/ (01..04), src/ (pickled contract), artifacts/, Data/ & services/ml/
+│   ├── cv/                         # step_01_detection .. step_05_chunked_orchestration + walkthrough notebook
+│   └── agent_rag/                  # step_01_llm_routing .. step_04_live_web_scouting + walkthrough notebook
 ├── pipeline/                       # Multi-key API-Football data collector across 36 domestic leagues
 ├── data/                           # Dual scouting datasets & calibrated sample match clip
 ├── docs/                           # 83-page Technical Monograph PDF, 12 engineering sections, screenshots & figures
 ├── presentation/                   # Single canonical PPTX deck, reproducible builders, contact sheet & QA docs
+├── scripts/                        # project_doctor.py & benchmark_cv.py
 └── launcher/                       # 1-Click desktop launcher + stealth zero-CMD demo launcher
 ```
 
@@ -157,10 +163,11 @@ pip install torch torchvision --index-url https://download.pytorch.org/whl/cu126
 pip install -r requirements.txt
 
 # 2. Start FastAPI Backend (http://127.0.0.1:8010)
+$env:PYTHONPATH = ".;apps"
 uvicorn backend.app.main:app --host 127.0.0.1 --port 8010
 
 # 3. Start Next.js 15 Frontend (http://localhost:3010) in a second terminal
-Set-Location frontend
+Set-Location apps/frontend
 npm ci
 npm run build
 npx next start -p 3010
@@ -168,14 +175,17 @@ npx next start -p 3010
 
 ### Verification Suites (`23 / 23` Passing)
 ```powershell
+# Full project doctor audit
+& ".venv\Scripts\python.exe" scripts/project_doctor.py
+
 # Backend API, ML, CV & Agent integration suite (18 tests)
-pytest backend/tests/test_new_galacticos_api.py -v
+& ".venv\Scripts\python.exe" -m pytest apps/backend/tests/test_new_galacticos_api.py -v
 
 # Pitch-Replay 41-feature & tracking-event unit suite (5 tests)
-pytest pitch-replay/tests/test_scouting_features.py -v
+& ".venv\Scripts\python.exe" -m pytest modules/cv/step_04_event_extraction_and_41_features/pitch_replay/tests/test_scouting_features.py -v
 
 # Frontend strict TypeScript check
-Set-Location frontend ; npx tsc --noEmit
+Set-Location apps/frontend ; npx tsc --noEmit
 ```
 
 ---

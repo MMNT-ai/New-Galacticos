@@ -96,9 +96,42 @@ def build_stop_icon(out_path: Path) -> None:
     img.save(out_path, format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
 
 
+def build_reset_icon(out_path: Path) -> None:
+    size = 256
+    img = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+
+    pad = 14
+    draw.rounded_rectangle(
+        [pad, pad, size - pad, size - pad],
+        radius=58,
+        fill=(11, 18, 32, 255),
+        outline=(63, 216, 255, 255),
+        width=9,
+    )
+
+    # Crisp circular reload/reset arc
+    arc_pad = 64
+    draw.arc(
+        [arc_pad, arc_pad, size - arc_pad, size - arc_pad],
+        start=35,
+        end=315,
+        fill=(63, 216, 255, 255),
+        width=20,
+    )
+    # Arrowhead at top-right of the arc
+    draw.polygon(
+        [(188, 60), (196, 112), (144, 96)],
+        fill=(200, 255, 77, 255),
+    )
+
+    img.save(out_path, format="ICO", sizes=[(256, 256), (128, 128), (64, 64), (48, 48), (32, 32), (16, 16)])
+
+
 def main() -> None:
     build_launch_icon(LAUNCHER_DIR / "new_galacticos.ico")
     build_stop_icon(LAUNCHER_DIR / "stop_new_galacticos.ico")
+    build_reset_icon(LAUNCHER_DIR / "reset_new_galacticos.ico")
     print("Generated launcher icons successfully.")
 
 
