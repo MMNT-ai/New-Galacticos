@@ -31,9 +31,11 @@ apps/backend/data/jobs/
 apps/backend/data/models/*.pt
 apps/backend/data/models/*.onnx
 data/models/
+data/ball_finetune_dataset/
 *.safetensors
 *.ckpt
 *.pth
+*.pth.tar
 *.zip
 
 # Runtime Launcher State & Logs (auto-generated on start/stop)

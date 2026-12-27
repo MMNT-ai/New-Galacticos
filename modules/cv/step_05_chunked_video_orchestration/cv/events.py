@@ -110,17 +110,25 @@ def aggregate_chunk_events(chunks: list[RawMatchEvents]) -> RawMatchEvents:
     )
 
 
-def _clean_chunk_ball_positions(
+STRICT_BALL_HALF_LENGTH_M = 52.8  # 105m/2 + 0.3m line tolerance
+STRICT_BALL_HALF_WIDTH_M = 34.2   # 68m/2 + 0.2m line tolerance (blocks technical-area mic rigs & LED banners)
+_PITCH_SPOTS_M = np.array([[-41.5, 0.0], [0.0, 0.0], [41.5, 0.0]], dtype=np.float64)
+
+
+def _filter_valid_ball_points(
     balls_df: pd.DataFrame,
     fps: float,
     eff_fps: float,
     med_h_px: float,
     frame_homographies: Optional[dict[int, np.ndarray]] = None,
-) -> tuple[dict[int, tuple[float, float]], dict[int, tuple[float, float]]]:
-    """Select clean continuous ball path via pitch-metric static-spot rejection & multi-segment DP."""
-    if balls_df.empty:
-        return {}, {}
+) -> np.ndarray:
+    """Filter raw ball detections by strict pitch bounds, stationary-object rejection & pitch-spot guard.
 
+    Returns an (N, 7) array of (frame, cx, cy, conf, xm, ym, has_m) matching upstream
+    `pitch_replay.extract.ball.select_ball()` anti-ghost discipline.
+    """
+    if balls_df is None or balls_df.empty:
+        return np.empty((0, 7), dtype=np.float64)
     pts: list[tuple[int, float, float, float, float, float, int]] = []
     for r in balls_df.sort_values(["frame", "confidence"], ascending=[True, False]).itertuples(index=False):
         f_i = int(r.frame)
@@ -130,17 +138,16 @@ def _clean_chunk_ball_positions(
             H = frame_homographies.get(f_i)
             if H is not None:
                 pm = project(H, np.array([[bx, by]], dtype=np.float64))[0]
-                if (not np.isfinite(pm).all()) or abs(pm[0]) > 53.6 or abs(pm[1]) > 35.0:
-                    continue  # Strictly reject crowd / ad-board false positives outside pitch
+                if (not np.isfinite(pm).all()) or abs(pm[0]) > STRICT_BALL_HALF_LENGTH_M or abs(pm[1]) > STRICT_BALL_HALF_WIDTH_M:
+                    continue
                 xm, ym, has_m = float(pm[0]), float(pm[1]), 1
         pts.append((f_i, bx, by, cf, xm, ym, has_m))
 
     if not pts:
-        return {}, {}
+        return np.empty((0, 7), dtype=np.float64)
 
     arr = np.array(pts, dtype=np.float64)
-    # Reject static false-positive marks (penalty spot / corner flag / line intersections)
-    # in BOTH stadium pitch metres (camera-pan invariant!) AND pixels
+    # 1) Reject static false-positive objects (camera/mic rig, white paint, corner flag, socks of standing keeper)
     stationary = np.zeros(len(arr), dtype=bool)
     min_stat_cnt = max(4, int(round(0.7 * eff_fps)))
     for i, p in enumerate(arr):
@@ -155,6 +162,32 @@ def _clean_chunk_ball_positions(
             stationary[i] = True
 
     arr = arr[~stationary]
+    if len(arr) == 0:
+        return arr
+
+    # 2) Upstream pitch_replay penalty/center spot guard: paint spots require moving temporal support!
+    keep = np.ones(len(arr), dtype=bool)
+    for i, p in enumerate(arr):
+        if p[6] <= 0.5:
+            continue
+        if float(np.linalg.norm(_PITCH_SPOTS_M - p[4:6], axis=1).min()) > 1.0:
+            continue
+        dt = np.abs(arr[:, 0] - p[0]) / max(1.0, fps)
+        dist = np.hypot(arr[:, 4] - p[4], arr[:, 5] - p[5])
+        moving = (arr[:, 6] > 0.5) & (dt > 0.0) & (dt <= 0.45) & (dist > 0.35) & (dist <= 38.0 * dt)
+        keep[i] = bool(moving.any())
+    return arr[keep]
+
+
+def _clean_chunk_ball_positions(
+    balls_df: pd.DataFrame,
+    fps: float,
+    eff_fps: float,
+    med_h_px: float,
+    frame_homographies: Optional[dict[int, np.ndarray]] = None,
+) -> tuple[dict[int, tuple[float, float]], dict[int, tuple[float, float]]]:
+    """Select clean continuous ball path via pitch-metric static-spot rejection & multi-segment DP."""
+    arr = _filter_valid_ball_points(balls_df, fps, eff_fps, med_h_px, frame_homographies=frame_homographies)
     if len(arr) == 0:
         return {}, {}
 
@@ -235,7 +268,7 @@ def _clean_chunk_ball_positions(
             if H is None:
                 continue
             pm = project(H, np.array([[bx, by]], dtype=np.float64))[0]
-            if np.isfinite(pm).all() and abs(pm[0]) <= 55.0 and abs(pm[1]) <= 36.5:
+            if np.isfinite(pm).all() and abs(pm[0]) <= 53.3 and abs(pm[1]) <= 34.6:
                 ball_m[f_i] = (float(pm[0]), float(pm[1]))
     return ball_px, ball_m
 
@@ -262,37 +295,11 @@ def _track_and_bridge_ball_chunk(
     if not raw_px:
         return {}, {}, {}
 
-    # Build ALL valid in-pitch, non-stationary candidate detections per frame so the Kalman loop
-    # ALWAYS picks the nearest physically plausible point (never locked onto a distant high-conf sock!).
+    # Build ALL valid in-pitch, non-stationary, spot-checked candidates via single DRY helper
     cands_by_f: dict[int, list[tuple[float, float, float]]] = {}
-    if balls_df is not None and not balls_df.empty:
-        raw_pts: list[tuple[int, float, float, float, float, float, int]] = []
-        for r in balls_df.sort_values(["frame", "confidence"], ascending=[True, False]).itertuples(index=False):
-            fi = int(r.frame)
-            bx, by, cf = float((r.x1 + r.x2) * 0.5), float((r.y1 + r.y2) * 0.5), float(r.confidence)
-            xm, ym, has_m = 0.0, 0.0, 0
-            if frame_homographies:
-                H = frame_homographies.get(fi)
-                if H is not None:
-                    pm = project(H, np.array([[bx, by]], dtype=np.float64))[0]
-                    if (not np.isfinite(pm).all()) or abs(pm[0]) > 53.6 or abs(pm[1]) > 35.0:
-                        continue
-                    xm, ym, has_m = float(pm[0]), float(pm[1]), 1
-            raw_pts.append((fi, bx, by, cf, xm, ym, has_m))
-        if raw_pts:
-            arr_c = np.array(raw_pts, dtype=np.float64)
-            stat_c = np.zeros(len(arr_c), dtype=bool)
-            min_stat_cnt = max(4, int(round(0.7 * eff_fps)))
-            for i_c, p_c in enumerate(arr_c):
-                dt_sc = np.abs(arr_c[:, 0] - p_c[0]) / max(1.0, fps)
-                if p_c[6] > 0.5:
-                    supp = arr_c[(dt_sc <= 1.5) & (arr_c[:, 6] > 0.5) & (np.hypot(arr_c[:, 4] - p_c[4], arr_c[:, 5] - p_c[5]) <= 1.2), 0]
-                else:
-                    supp = arr_c[(dt_sc <= 1.2) & (np.hypot(arr_c[:, 1] - p_c[1], arr_c[:, 2] - p_c[2]) <= max(5.0, 0.08 * med_h_px)), 0]
-                if len(np.unique(supp)) >= min_stat_cnt and (np.ptp(supp) / max(1.0, fps)) >= 0.9:
-                    stat_c[i_c] = True
-            for p_c in arr_c[~stat_c]:
-                cands_by_f.setdefault(int(p_c[0]), []).append((float(p_c[1]), float(p_c[2]), float(p_c[3])))
+    arr_c = _filter_valid_ball_points(balls_df, fps, eff_fps, med_h_px, frame_homographies=frame_homographies)
+    for p_c in arr_c:
+        cands_by_f.setdefault(int(p_c[0]), []).append((float(p_c[1]), float(p_c[2]), float(p_c[3])))
     # Always ensure DP-chosen point is available too
     for fi_dp, (dx_dp, dy_dp) in raw_px.items():
         lst = cands_by_f.setdefault(fi_dp, [])
@@ -328,7 +335,7 @@ def _track_and_bridge_ball_chunk(
         if H is None:
             return None
         pm = project(H, np.array([[bx, by]], dtype=np.float64))[0]
-        if np.isfinite(pm).all() and abs(pm[0]) <= 55.0 and abs(pm[1]) <= 36.5:
+        if np.isfinite(pm).all() and abs(pm[0]) <= 53.3 and abs(pm[1]) <= 34.6:
             return float(pm[0]), float(pm[1])
         return None
 
@@ -543,16 +550,23 @@ def _track_and_bridge_ball_chunk(
 
     ball_px = dict(sorted(ball_px.items()))
 
-    # Project full bridged ball path to pitch metres & smoothly fill tiny uncalibrated homography gaps (<= 0.8s)
+    # Project full bridged ball path to pitch metres & PRUNE out-of-bounds pixels from ball_px too
+    # (prevents interpolated/carried camera-rig dots from drawing fake red trails on overlay.mp4!).
     ball_m: dict[int, tuple[float, float]] = {}
     if frame_homographies:
+        drop_f: list[int] = []
         for f_i, (bx, by) in ball_px.items():
             H = frame_homographies.get(f_i)
             if H is None:
                 continue
             pm = project(H, np.array([[bx, by]], dtype=np.float64))[0]
-            if np.isfinite(pm).all() and abs(pm[0]) <= 55.0 and abs(pm[1]) <= 36.5:
+            if np.isfinite(pm).all() and abs(pm[0]) <= STRICT_BALL_HALF_LENGTH_M and abs(pm[1]) <= STRICT_BALL_HALF_WIDTH_M:
                 ball_m[f_i] = (float(pm[0]), float(pm[1]))
+            else:
+                drop_f.append(f_i)
+        for f_drop in drop_f:
+            ball_px.pop(f_drop, None)
+            ball_state.pop(f_drop, None)
         bm_keys = sorted(ball_m.keys())
         for idx_m in range(len(bm_keys) - 1):
             fa, fb = bm_keys[idx_m], bm_keys[idx_m + 1]
@@ -640,8 +654,23 @@ def _assign_chunk_teams_from_lab(
                 if db < da:
                     home_cluster, away_cluster = cb, ca
 
-            for (tid_v, _), lbl in zip(outfield_labs, labels):
-                if int(lbl) == home_cluster:
+            home_ctr = centers[home_cluster]
+            away_ctr = centers[away_cluster]
+            home_dists = [float(np.linalg.norm(v - home_ctr)) for v, lb in zip(X_lab, labels) if int(lb) == home_cluster]
+            away_dists = [float(np.linalg.norm(v - away_ctr)) for v, lb in zip(X_lab, labels) if int(lb) == away_cluster]
+            spread_ref = float(np.median(home_dists + away_dists)) if (home_dists or away_dists) else 12.0
+            # Strict outlier threshold separates referees/bright GKs when using class-agnostic detectors (e.g. RF-DETR)
+            outlier_thr = max(26.0, 2.35 * max(6.0, spread_ref))
+            # Tight in-team threshold rescues dark-kit outfielders mistakenly labeled 'referee' by YOLO
+            rescue_thr = max(14.0, 1.35 * max(6.0, spread_ref))
+
+            for (tid_v, vec), lbl in zip(outfield_labs, labels):
+                vw = vec.astype(np.float64) * lab_weights
+                dh = float(np.linalg.norm(vw - home_ctr))
+                da_v = float(np.linalg.norm(vw - away_ctr))
+                if int(tid_v) != int(target_track_id) and min(dh, da_v) > outlier_thr:
+                    team_map[int(tid_v)] = "other"
+                elif int(lbl) == home_cluster:
                     team_map[int(tid_v)] = "home"
                 elif int(lbl) == away_cluster:
                     team_map[int(tid_v)] = "away"
@@ -650,16 +679,20 @@ def _assign_chunk_teams_from_lab(
 
             for tid_v, vec in valid_labs:
                 if int(tid_v) not in team_map:
+                    vw = vec.astype(np.float64) * lab_weights
+                    dh = float(np.linalg.norm(vw - home_ctr))
+                    da_v = float(np.linalg.norm(vw - away_ctr))
                     if cls_by_tid.get(int(tid_v)) == "referee":
-                        team_map[int(tid_v)] = "referee"
+                        # Keep genuine referee unless torso color unambiguously matches a team cluster
+                        if min(dh, da_v) <= rescue_thr and abs(dh - da_v) >= 6.0:
+                            team_map[int(tid_v)] = "home" if dh < da_v else "away"
+                        else:
+                            team_map[int(tid_v)] = "referee"
                     else:
-                        vw = vec.astype(np.float64) * lab_weights
-                        dh = float(np.linalg.norm(vw - centers[home_cluster]))
-                        da_v = float(np.linalg.norm(vw - centers[away_cluster]))
                         team_map[int(tid_v)] = "home" if dh <= da_v else "away"
 
     for tid_k, c_k in cls_by_tid.items():
-        if c_k == "referee":
+        if c_k == "referee" and int(tid_k) not in team_map:
             team_map[int(tid_k)] = "referee"
 
     team_map[int(target_track_id)] = "home"
@@ -1273,11 +1306,11 @@ def extract_pass_chains(
 
     def _detect_shot_after(f_end: int, team: str, xy_end: tuple[float, float]) -> Optional[tuple[int, tuple[float, float], float]]:
         sign = atk_dir.get(team, 1)
-        if sign * xy_end[0] < 10.0:
+        if sign * xy_end[0] < 18.0:
             return None
         for idx_b in range(len(bm_sorted) - 1):
             f0, f1 = bm_sorted[idx_b], bm_sorted[idx_b + 1]
-            if f0 < f_end - 2 or (f0 - f_end) / max(1.0, fps) > 0.7:
+            if f0 < f_end or f1 <= f_end or (f0 - f_end) / max(1.0, fps) > 0.7:
                 continue
             dt = (f1 - f0) / max(1.0, fps)
             if dt <= 0.0 or dt > 0.45:
@@ -1289,8 +1322,8 @@ def extract_pass_chains(
                 t_g = (sign * 52.5 - bx0) / vx
                 if t_g > 0.0:
                     yg = by0 + vy * t_g
-                    if abs(yg) <= 10.5:
-                        end_pt = (float(sign * 52.5), float(max(-7.5, min(7.5, yg))))
+                    if abs(yg) <= 6.2:
+                        end_pt = (float(sign * 52.5), float(max(-5.5, min(5.5, yg))))
                         return f1, end_pt, math.hypot(end_pt[0] - xy_end[0], end_pt[1] - xy_end[1])
         return None
 

@@ -279,7 +279,7 @@ def _enrich_via_litellm_keyframes(
             "messages": [{"role": "user", "content": content_parts}],
             "temperature": 0.1,
             "max_tokens": 1800,
-            "timeout": 75,
+            "timeout": 35,
             "num_retries": 0,
             "drop_params": True,
         }
@@ -290,6 +290,9 @@ def _enrich_via_litellm_keyframes(
                 "HTTP-Referer": "http://localhost:3010",
                 "X-Title": "New Galacticos",
             }
+        if is_nvidia and "nemotron" in cand_model.lower():
+            # Disable chain-of-thought on Nemotron NIM VLMs so JSON stays fast and never empties content.
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
 
         try:
             resp = litellm.completion(**kwargs)
@@ -306,7 +309,11 @@ def _enrich_via_litellm_keyframes(
             refined = _parse_raw_events_json(txt)
             return _clamp_refined_events(refined, heuristic_events)
         except Exception as exc:
-            logger.warning("LiteLLM VLM keyframe call failed (%s): %s", cand_model, str(exc)[:180])
+            err_s = str(exc)
+            if "content safety screening" in err_s.lower():
+                logger.warning("NVIDIA NIM image safety sidecar is temporarily unavailable (503); skipping remaining NIM VLM retries (%s).", cand_model)
+                break
+            logger.warning("LiteLLM VLM keyframe call failed (%s): %s", cand_model, err_s[:180])
             continue
     return None
 
@@ -423,6 +430,21 @@ def enrich_events_with_vlm(
         )
         if refined_lm is not None:
             return refined_lm
+        # Optional non-NVIDIA fallback when e.g. NVIDIA image-safety returns 503 and a Gemini key exists in env
+        env_gem = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
+        if provider != "gemini" and env_gem:
+            refined_fb = _enrich_via_litellm_keyframes(
+                heuristic_events=heuristic_events,
+                windows=windows,
+                metadata=metadata,
+                source_video=chosen_video,
+                provider="gemini",
+                api_key=env_gem,
+                base_url=None,
+                model_name="gemini-2.5-flash",
+            )
+            if refined_fb is not None:
+                return refined_fb
     except Exception as exc:
         warnings.warn(
             f"VLM enrichment failed ({exc}); falling back to heuristic tracking events.",

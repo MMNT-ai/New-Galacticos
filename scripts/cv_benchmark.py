@@ -58,6 +58,8 @@ def benchmark_clip(
     max_width: int = 1280,
     ball_conf: float = 0.15,
     person_conf: float = 0.12,
+    ball_backend: str = "yolo",
+    wasb_thresh: float = 0.35,
     batch: int = 8,
     with_calib: bool = False,
 ) -> dict[str, Any]:
@@ -73,7 +75,14 @@ def benchmark_clip(
     n_sampled = len(frames)
 
     t0 = time.time()
-    det = YoloDetector(resolution=max_width, person_conf=person_conf, ball_conf=ball_conf, batch=batch)
+    det = YoloDetector(
+        resolution=max_width,
+        person_conf=person_conf,
+        ball_conf=ball_conf,
+        batch=batch,
+        ball_backend=ball_backend,  # type: ignore[arg-type]
+        wasb_thresh=wasb_thresh,
+    )
     try:
         dets = det.detect(frames)
     finally:
@@ -203,6 +212,8 @@ def main() -> None:
     parser.add_argument("--max-width", type=int, default=1280, help="Inference width.")
     parser.add_argument("--ball-conf", type=float, default=0.15, help="Ball confidence threshold.")
     parser.add_argument("--person-conf", type=float, default=0.12, help="Player confidence threshold (ByteTrack Stage-2).")
+    parser.add_argument("--ball-backend", choices=["yolo", "wasb", "hybrid"], default="yolo", help="Ball detector backend.")
+    parser.add_argument("--wasb-thresh", type=float, default=0.35, help="WASB-SBDT heatmap peak threshold.")
     parser.add_argument("--batch", type=int, default=8, help="GPU batch size.")
     parser.add_argument("--with-calib", action="store_true", help="Also run Auto 32-keypoint calibration.")
     parser.add_argument("--out-json", type=Path, default=None, help="Optional JSON output path.")
@@ -234,6 +245,8 @@ def main() -> None:
             max_width=args.max_width,
             ball_conf=args.ball_conf,
             person_conf=args.person_conf,
+            ball_backend=args.ball_backend,
+            wasb_thresh=args.wasb_thresh,
             batch=args.batch,
             with_calib=args.with_calib,
         )
@@ -251,6 +264,8 @@ def main() -> None:
         "max_width": args.max_width,
         "ball_conf": args.ball_conf,
         "person_conf": args.person_conf,
+        "ball_backend": args.ball_backend,
+        "wasb_thresh": args.wasb_thresh,
         "with_calib": args.with_calib,
     }
     md = _format_markdown(results, meta)

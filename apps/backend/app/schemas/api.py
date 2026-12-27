@@ -535,7 +535,7 @@ class VideoEventEvidence(BaseModel):
     end_sec: float
     trigger_frame: Optional[int] = None
     min_distance_m: Optional[float] = None
-    source: Literal["heuristic_calibrated", "heuristic_uncalibrated", "gemini_vlm"]
+    source: Literal["heuristic_calibrated", "heuristic_uncalibrated", "gemini_vlm", "vlm_enriched"]
     note: str
     clip_url: Optional[str] = None
 

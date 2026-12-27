@@ -78,9 +78,12 @@ class DecisionMixin:
         strengths.append(
             f"Clear tactical identity: classified as {role_out.primary_role.replace('_', ' ')} ({role_out.primary_prob_pct:.1f}% model probability)."
         )
-        if ml_row_41.get("passes_key_per90") is not None and float(ml_row_41["passes_key_per90"] or 0) >= 1.2:
+        # For very short video clips (<3 min), Empirical-Bayes shrinkage blends positional priors into rates;
+        # avoid praising prior-shrunk counts as if they were directly observed in the clip.
+        rates_are_shrunk = bool(is_video_sample and mins < 3.0)
+        if (not rates_are_shrunk) and ml_row_41.get("passes_key_per90") is not None and float(ml_row_41["passes_key_per90"] or 0) >= 1.2:
             strengths.append(f"High chance-creation rate ({float(ml_row_41['passes_key_per90']):.2f} key passes / 90).")
-        elif ml_row_41.get("non_penalty_goals_per90") is not None and float(ml_row_41["non_penalty_goals_per90"] or 0) >= 0.35:
+        elif (not rates_are_shrunk) and ml_row_41.get("non_penalty_goals_per90") is not None and float(ml_row_41["non_penalty_goals_per90"] or 0) >= 0.35:
             strengths.append(f"Productive goal threat ({float(ml_row_41['non_penalty_goals_per90']):.2f} goals / 90).")
         elif phys_score is not None and calibrated_cv_telemetry is not None:
             strengths.append(
@@ -89,7 +92,7 @@ class DecisionMixin:
         else:
             strengths.append(f"Model estimates expected rating xRating = {breakout_out.x_rating:.2f} (Senior {role_out.position_group} q80 cutoff: {breakout_out.senior_q80_cutoff:.2f}).")
 
-        if ml_row_41.get("duels_won_per90") is not None and float(ml_row_41["duels_won_per90"] or 0) >= 4.0:
+        if (not rates_are_shrunk) and ml_row_41.get("duels_won_per90") is not None and float(ml_row_41["duels_won_per90"] or 0) >= 4.0:
             strengths.append(f"Strong physical duel output ({float(ml_row_41['duels_won_per90']):.2f} duels won / 90).")
         elif breakout_out.usage_blind_prob_pct >= 35.0:
             strengths.append(f"Strong Usage-Blind per-90 efficiency signal ({breakout_out.usage_blind_prob_pct:.1f}%).")

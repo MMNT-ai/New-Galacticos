@@ -456,7 +456,8 @@ def render_static_attack_map(
         total_m = float(chain.get("total_distance_m", 0.0))
         prog_m = float(chain.get("progressive_distance_m", 0.0))
         ended = str(chain.get("ended_by", "end_of_clip")).replace("_", " ").upper()
-        cv2.putText(pitch_img, f"NEW GALACTICOS ATTACK MAP  |  {team_s}  |  {passes_n} PASSES  ({total_m:.1f} m)", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, TARGET_BGR, 2, cv2.LINE_AA)
+        pass_lbl = "PASS" if passes_n == 1 else "PASSES"
+        cv2.putText(pitch_img, f"NEW GALACTICOS ATTACK MAP  |  {team_s}  |  {passes_n} {pass_lbl}  ({total_m:.1f} m)", (20, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.62, TARGET_BGR, 2, cv2.LINE_AA)
         cv2.putText(pitch_img, f"{chain.get('start_sec', 0):.1f}s - {chain.get('end_sec', 0):.1f}s  |  Progressive: {prog_m:+.1f} m  |  Ended: {ended}  |  {player_name[:22]}", (20, 54), cv2.FONT_HERSHEY_SIMPLEX, 0.44, (215, 226, 238), 1, cv2.LINE_AA)
 
         # Draw chain segments
@@ -894,7 +895,15 @@ def render_tactical_replay(
 
     # Export static high-res attack map PNG of the best/longest pass chain
     if out_attack_map_png is not None and pass_chains:
-        best_chain = max(pass_chains, key=lambda c: (1 if c.get("ended_by") == "shot" else 0, int(c.get("passes_count", 0)), float(c.get("total_distance_m", 0.0))))
+        best_chain = max(
+            pass_chains,
+            key=lambda c: (
+                1 if int(c.get("passes_count", 0)) >= 1 else 0,
+                int(c.get("passes_count", 0)),
+                1 if c.get("ended_by") == "shot" else 0,
+                float(c.get("total_distance_m", 0.0)),
+            ),
+        )
         if render_static_attack_map(chain=best_chain, out_png=out_attack_map_png, player_name=player_name, pitch_length=pitch_length, pitch_width=pitch_width):
             summary["attack_map_generated"] = True
 

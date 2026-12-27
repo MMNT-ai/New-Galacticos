@@ -97,6 +97,9 @@ def build_csv_report(player_id: int) -> FullPlayerReport:
 
     row = state.repo.get_row(player_id)
     if row is None:
+        # Also resolve positive API Football historical IDs returned inside CV `style_matching.tactical_twins`
+        if player_id > 0 and state.repo.get_catalog_row(player_id) is not None:
+            return build_csv_report(-(player_id + 10_000_000))
         raise HTTPException(status_code=404, detail=f"Player ID {player_id} not found in current-season dataset.")
 
     summary = state.repo.get_summary(player_id)

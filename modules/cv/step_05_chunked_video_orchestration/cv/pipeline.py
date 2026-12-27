@@ -432,7 +432,9 @@ def run_full_video_analysis(
             )
             tactical_summary_obj = TacticalReplaySummary(**tact_dict)
 
-        src_kind = "gemini_vlm" if (vlm_ready and windows) else "heuristic_calibrated"
+        vlm_applied = bool(vlm_ready and windows and (raw_events is not heuristic_events))
+        vlm_src_label = "gemini_vlm" if vlm_provider == "gemini" else "vlm_enriched"
+        src_kind = vlm_src_label if vlm_applied else "heuristic_calibrated"
         ev_list = [
             VideoEventEvidence(
                 event_id=f"win_{idx+1:02d}",
@@ -1023,14 +1025,19 @@ def run_full_video_analysis(
             hm_out = all_heatmap_pts[::hm_step][:180]
             top_spd_out = round(min(37.8, max_speed_mps * 3.6), 2)
             dist_km_out = round(total_dist_m / 1000.0, 3)
-            dist90_out = round(min(25.0, (total_dist_m / 1000.0) * (90.0 / max(1e-3, raw_events.minutes_played))), 2)
-            sprint90_out = round(min(180.0, float(total_sprints) * (90.0 / max(1e-3, raw_events.minutes_played))), 2)
+            raw_d90 = (total_dist_m / 1000.0) * (90.0 / max(1e-3, raw_events.minutes_played))
+            raw_s90 = float(total_sprints) * (90.0 / max(1e-3, raw_events.minutes_played))
+            # Avoid presenting noisy 30s-burst extrapolations (e.g. 180 sprints/90, 17 km/90) as reliable telemetry.
+            is_short_extrap = raw_events.minutes_played < 3.0
+            dist90_out = None if is_short_extrap else round(min(15.0, raw_d90), 2)
+            sprint90_out = None if is_short_extrap else round(min(60.0, raw_s90), 2)
             raw_events.top_speed_kmh = top_spd_out
-            raw_events.distance_per90_km = dist90_out
-            raw_events.sprint_count_per90 = sprint90_out
+            raw_events.distance_per90_km = round(min(14.5, raw_d90), 2)
+            raw_events.sprint_count_per90 = round(min(45.0, raw_s90), 2)
             cal_note = (
                 f"Auto 32-keypoint homography + optical flow ({cal_valid_pct:.1f}% calibrated frames across {len(chunk_events_list)}/{n_chunks} chunks; "
                 f"target visible {target_vis_pct:.1f}%)."
+                + (" Short clip (<3 min): per-90 distance/sprint telemetry omitted to avoid extrapolation distortion." if is_short_extrap else "")
             )
         else:
             hm_out = []
@@ -1091,7 +1098,9 @@ def run_full_video_analysis(
             heatmap_points_m=hm_out,
         )
 
-        src_kind = "gemini_vlm" if (vlm_ready and all_windows) else ("heuristic_calibrated" if is_auto_calibrated else "heuristic_uncalibrated")
+        vlm_applied = bool(vlm_ready and all_windows and (raw_events is not raw_aggregated))
+        vlm_src_label = "gemini_vlm" if vlm_provider == "gemini" else "vlm_enriched"
+        src_kind = vlm_src_label if vlm_applied else ("heuristic_calibrated" if is_auto_calibrated else "heuristic_uncalibrated")
         ev_list = [
             VideoEventEvidence(
                 event_id=f"win_{idx+1:02d}",

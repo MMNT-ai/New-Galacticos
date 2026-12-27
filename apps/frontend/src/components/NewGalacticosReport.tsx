@@ -643,8 +643,13 @@ export function NewGalacticosReport({ report }: { report: FullPlayerReport }) {
 
                 {/* Secondary Role Suitability (Clean suitability bars only) */}
                 <div className="mt-4 space-y-2.5 border-t border-[var(--line)] pt-3.5">
-                  <div className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--faint)]">
-                    {dict.secondaryFitHeading}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-[10px] font-bold uppercase tracking-[0.14em] text-[var(--faint)]">
+                      {dict.secondaryFitHeading}
+                    </span>
+                    <span className="text-[10px] text-[var(--faint)]">
+                      {lang === "ar" ? "رأس تكيّف مستقل (لا يُجمع مع الأساسي)" : "Independent head (does not sum with primary)"}
+                    </span>
                   </div>
                   {(models.tactical_role.secondary_role_probabilities && models.tactical_role.secondary_role_probabilities.length > 0
                     ? models.tactical_role.secondary_role_probabilities

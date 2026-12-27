@@ -186,6 +186,9 @@ def _build_litellm_kwargs(
         if is_nvidia and ("kimi" in clean_model.lower() or "moonshot" in clean_model.lower()) and max_tokens <= 64:
             # Fast-path verification ping for Kimi on NVIDIA NIM (avoids 45s chain-of-thought on "OK")
             kwargs["extra_body"] = {"chat_template_kwargs": {"thinking": False}}
+        elif is_nvidia and "nemotron" in clean_model.lower():
+            # Prevent Nemotron NIM models from burning max_tokens on reasoning_content and returning empty content
+            kwargs["extra_body"] = {"chat_template_kwargs": {"enable_thinking": False}}
 
     if json_mode and not (is_openrouter and web_search):
         kwargs["response_format"] = {"type": "json_object"}

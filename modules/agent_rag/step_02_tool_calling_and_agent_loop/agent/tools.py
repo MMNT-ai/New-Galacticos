@@ -745,4 +745,63 @@ def _execute_tool(
             "sources": sources_fit,
         }
 
+    if name == "get_video_attack_chains":
+        import json as _json
+        from backend.app.core.config import settings as _settings
+
+        jobs_dir = _settings.jobs_dir
+        req_jid = str(args.get("job_id") or "").strip()
+        target_report = None
+        if req_jid:
+            cand_r = jobs_dir / req_jid / "report.json"
+            if cand_r.is_file():
+                target_report = cand_r
+        elif jobs_dir.is_dir():
+            reports = [p / "report.json" for p in jobs_dir.iterdir() if p.is_dir() and (p / "report.json").is_file()]
+            reports.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+            for rp in reports:
+                try:
+                    data_chk = _json.loads(rp.read_text(encoding="utf-8"))
+                    if (data_chk.get("tactical_summary") or {}).get("pass_chains"):
+                        target_report = rp
+                        break
+                except Exception:
+                    continue
+            if target_report is None and reports:
+                target_report = reports[0]
+
+        if target_report is None:
+            return "No completed video analysis reports found.", {"found": False, "error": "No completed video job found."}
+
+        rep_data = _json.loads(target_report.read_text(encoding="utf-8"))
+        ts = rep_data.get("tactical_summary") or {}
+        job_info = rep_data.get("job") or {}
+        tel = rep_data.get("telemetry") or {}
+        chains = ts.get("pass_chains") or []
+        longest = max(chains, key=lambda c: (int(c.get("passes_count", 0)), float(c.get("total_distance_m", 0.0)))) if chains else None
+        summary_msg = (
+            f"Loaded {len(chains)} pass chain(s) from job {job_info.get('job_id')} "
+            f"({job_info.get('video_filename')}). Longest: {longest['passes_count']} passes / {longest['total_distance_m']} m."
+            if longest
+            else f"Job {job_info.get('job_id')} has no multi-pass chains recorded."
+        )
+        return summary_msg, {
+            "found": True,
+            "job_id": job_info.get("job_id"),
+            "video_filename": job_info.get("video_filename"),
+            "player_name": job_info.get("player_name"),
+            "duration_sec": job_info.get("duration_sec"),
+            "target_visibility_pct": tel.get("target_visibility_pct"),
+            "top_speed_kmh": tel.get("top_speed_kmh"),
+            "distance_per90_km": tel.get("distance_per90_km"),
+            "home_space_control_pct": ts.get("home_space_control_pct"),
+            "away_space_control_pct": ts.get("away_space_control_pct"),
+            "home_defensive_line_m": ts.get("home_defensive_line_m"),
+            "away_defensive_line_m": ts.get("away_defensive_line_m"),
+            "pass_chains_count": len(chains),
+            "longest_pass_chain": longest,
+            "pass_chains": chains,
+            "attack_map_url": ts.get("attack_map_url"),
+        }
+
     return f"Unknown tool: {name}", {"error": f"Tool '{name}' is not allowlisted."}

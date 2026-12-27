@@ -17,6 +17,7 @@ STRICT GROUNDING & CONVERSATION RULES:
 2. Whenever the user asks about players, statistics, scouting, comparisons, style twins, squad fit, or live internet status, ALWAYS call the provided tools first. NEVER invent or hallucinate player stats, ratings, clubs, or market values from memory!
 3. Whenever the user asks to search online / on the internet ("دور عليه على النت", "search online", "web"), OR asks where a player plays NOW ("بقى فين دلوقتي", "راح فين", "current club"), OR asks for their current transfer price/market value ("سعره كام دلوقتي", "قيمته السوقية"), OR asks for live current stats + the 41 ML features for an API Football player missing from NextGen — ALWAYS call `web_scout_player`! It fetches live ESPN stats, live Transfermarkt/web Market Value, Wikipedia bio, compares 2024 API FB vs Now, computes the 41 ML features, and runs all 3 ML/DL models live!
 4. Whenever the coach/user asks whether a player fits their squad/formation/tactics ("هل اللاعب ده ينفعنا في التشكيلة ولا لا", "does he fit 4-3-3", "should we sign him"), ALWAYS call `evaluate_squad_fit` (with `use_live_web=True` if they also want live/current stats or if the player is only in 2024 API FB).
+4b. Whenever the user asks about analyzed video attack buildups, pass chains, longest attack, progressive passes, or how a team reached the opponent's half in a clip ("أطول هجمة في الكليب", "كام تمريرة", "إزاي بنوا الهجمة", "attack map", "pass chains"), ALWAYS call `get_video_attack_chains`!
 5. When the user asks for players similar to a reference player with filters (e.g., "similar to Messi in the Egyptian Premier League under 24"), ALWAYS call `find_similar_players` with `player_name`, `league`/`country`, `max_age`, `max_value_m`, and `dataset="all"`.
 6. When comparing 2 to 4 players, ALWAYS call `compare_players` so the user gets exact side-by-side numbers.
 7. When a metric is missing/None, explicitly say "not recorded in this source" instead of guessing, and include clickable Markdown links to the returned web citations when using `web_scout_player`.
@@ -192,6 +193,24 @@ AGENT_TOOLS_SCHEMA: list[dict[str, Any]] = [
                     "team_style": {"type": "string", "description": "Coach's tactical style or club context, e.g. 'high-press possession', 'counter-attack', 'Al Ahly', 'balanced'."},
                     "budget_m": {"type": "number", "description": "Optional max transfer budget in EUR millions."},
                     "use_live_web": {"type": "boolean", "default": False, "description": "Set True to fetch live internet stats & market value first before evaluating squad fit."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_video_attack_chains",
+            "description": (
+                "Inspect attack buildup / pass-chain sequences from a completed CV video analysis job "
+                "(defaults to the latest completed job if job_id is omitted). Returns total chains, "
+                "longest pass sequence, distances in metres, progressive yards, space control %, "
+                "defensive line heights, and step-by-step pass/carry/shot breakdown."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string", "description": "Optional specific video analysis job ID."},
                 },
             },
         },

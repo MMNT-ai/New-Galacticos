@@ -490,6 +490,32 @@ export interface OpenTrackingImportRequest {
   target_track_id?: number | null;
 }
 
+export interface PassChainSegment {
+  seq: number | null;
+  type: "pass" | "carry" | "shot";
+  frame_start: number;
+  frame_end: number;
+  from_tid: number;
+  to_tid: number | null;
+  from_xy_m: [number, number];
+  to_xy_m: [number, number];
+  length_m: number;
+}
+
+export interface PassChain {
+  chain_id: number;
+  team: "home" | "away" | string;
+  start_frame: number;
+  end_frame: number;
+  start_sec: number;
+  end_sec: number;
+  ended_by: "shot" | "turnover" | "end_of_clip" | string;
+  passes_count: number;
+  total_distance_m: number;
+  progressive_distance_m: number;
+  segments: PassChainSegment[];
+}
+
 export interface TacticalReplaySummary {
   tactical_2d_generated: boolean;
   side_by_side_generated: boolean;
@@ -504,6 +530,11 @@ export interface TacticalReplaySummary {
   away_shape_width_m: number | null;
   away_shape_length_m: number | null;
   away_hull_area_m2: number | null;
+  pass_chains_count?: number;
+  longest_pass_chain?: number;
+  attack_map_generated?: boolean;
+  attack_map_url?: string | null;
+  pass_chains?: PassChain[];
   layers_enabled: string[];
 }
 

@@ -191,12 +191,19 @@ def estimate_pitch_cmc(
 
 
 def warp_bytetrack_state(tracker: Any, M: Optional[np.ndarray]) -> None:
-    """Shift ByteTrack Kalman track centers by camera transform M (2x3) prior to IoU matching."""
+    """Shift ByteTrack Kalman track centers AND velocities by camera transform M (2x3) prior to IoU matching.
+
+    Rejects outlier optical-flow matrices (excessive pan or zoom jump) and transforms the velocity
+    components `mean[4:6]` using only the linear 2x2 submatrix so predicted boxes stay aligned with
+    the camera pan (fixing YOLO target drops caused by warping position alone).
+    """
     if M is None or tracker is None:
         return
     a00, a01, tx = float(M[0, 0]), float(M[0, 1]), float(M[0, 2])
     a10, a11, ty = float(M[1, 0]), float(M[1, 1]), float(M[1, 2])
     scale = float(np.hypot(a00, a10))
+    if not (0.90 <= scale <= 1.12) or float(np.hypot(tx, ty)) > 90.0:
+        return
     for pool in (getattr(tracker, "tracked_tracks", ()), getattr(tracker, "lost_tracks", ())):
         for tr in pool:
             mean = getattr(tr, "mean", None)
@@ -204,8 +211,11 @@ def warp_bytetrack_state(tracker: Any, M: Optional[np.ndarray]) -> None:
                 cx, cy = float(mean[0]), float(mean[1])
                 mean[0] = a00 * cx + a01 * cy + tx
                 mean[1] = a10 * cx + a11 * cy + ty
-                if 0.75 <= scale <= 1.35:
-                    mean[3] = float(mean[3]) * scale
+                if len(mean) >= 6:
+                    vx, vy = float(mean[4]), float(mean[5])
+                    mean[4] = a00 * vx + a01 * vy
+                    mean[5] = a10 * vx + a11 * vy
+                mean[3] = float(mean[3]) * scale
 
 
 def estimate_camera_shift_px(prev_im: Optional[np.ndarray], curr_im: Optional[np.ndarray]) -> tuple[float, float]:

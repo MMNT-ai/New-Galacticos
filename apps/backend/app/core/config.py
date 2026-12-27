@@ -597,13 +597,14 @@ class AppSettings:
 
         return self._record_verify(False, f"LiteLLM connection failed for `{chosen}`: {err_msg[:260]}", discovered)
 
-    def get_ai_runtime(self) -> dict[str, str | None]:
+    def get_ai_runtime(self) -> dict[str, object]:
         with self._lock:
             return {
                 "provider": self._runtime_provider,
                 "api_key": self._runtime_ai_key,
                 "base_url": self._runtime_base_url,
                 "model": self._runtime_model,
+                "available_models": list(self._available_models),
             }
 
     def ai_status(self) -> dict[str, object]:

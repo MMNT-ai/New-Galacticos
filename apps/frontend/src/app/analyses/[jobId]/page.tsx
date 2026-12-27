@@ -382,6 +382,91 @@ export default function VideoJobPage() {
                 </div>
               </section>
 
+              {report.tactical_summary && (report.tactical_summary.attack_map_url || (report.tactical_summary.pass_chains && report.tactical_summary.pass_chains.length > 0)) && (
+                <section className="ng-panel p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display flex items-center gap-2 text-base font-bold text-[var(--ink)]">
+                      <Film className="h-4 w-4 text-[var(--lime)]" /> Attack Buildup &amp; Pass Chains ({report.tactical_summary.pass_chains_count ?? report.tactical_summary.pass_chains?.length ?? 0} Sequences · Longest: {report.tactical_summary.longest_pass_chain ?? 0} Passes)
+                    </h2>
+                    {report.tactical_summary.attack_map_url && (
+                      <a
+                        href={assetUrl(report.tactical_summary.attack_map_url)}
+                        download={`attack_map_${job.job_id}.png`}
+                        className="rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-3 py-1 text-[10.5px] font-bold text-[var(--lime)] transition hover:border-[var(--lime)]"
+                      >
+                        Download Attack Map PNG
+                      </a>
+                    )}
+                  </div>
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                    {report.tactical_summary.attack_map_url && (
+                      <div className="lg:col-span-7">
+                        <img
+                          src={assetUrl(report.tactical_summary.attack_map_url)}
+                          alt="Attack buildup pass chain map"
+                          className="w-full rounded-xl border border-[var(--line)] bg-[#0b1318]"
+                        />
+                      </div>
+                    )}
+                    <div className={`${report.tactical_summary.attack_map_url ? "lg:col-span-5" : "lg:col-span-12"} space-y-2.5 max-h-[520px] overflow-y-auto pr-1`}>
+                      {(report.tactical_summary.pass_chains ?? []).map((chain) => {
+                        const isHome = chain.team === "home";
+                        const passSteps = chain.segments.filter((s) => s.type === "pass" || s.type === "shot");
+                        return (
+                          <div key={chain.chain_id} className="ng-panel-sm p-3.5 space-y-2">
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex items-center gap-2">
+                                <span
+                                  className={`rounded-full px-2 py-0.5 text-[9.5px] font-bold uppercase ${
+                                    isHome ? "bg-[rgba(56,189,248,0.16)] text-[var(--cyan)]" : "bg-[rgba(244,63,94,0.16)] text-[var(--pink)]"
+                                  }`}
+                                >
+                                  #{chain.chain_id} · {chain.team}
+                                </span>
+                                <span className="text-xs font-bold text-[var(--ink)] tabular-nums">
+                                  {chain.passes_count} {chain.passes_count === 1 ? "pass" : "passes"} · {chain.total_distance_m.toFixed(1)} m
+                                </span>
+                              </div>
+                              <span
+                                className={`rounded px-1.5 py-0.5 text-[9.5px] font-semibold uppercase ${
+                                  chain.ended_by === "shot"
+                                    ? "bg-[rgba(200,255,77,0.16)] text-[var(--lime)]"
+                                    : "bg-[var(--panel)] text-[var(--faint)]"
+                                }`}
+                              >
+                                {chain.ended_by.replace(/_/g, " ")}
+                              </span>
+                            </div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-[var(--muted)] tabular-nums">
+                              <span>{chain.start_sec.toFixed(1)}s – {chain.end_sec.toFixed(1)}s</span>
+                              <span className={chain.progressive_distance_m >= 0 ? "text-[var(--lime)]" : "text-[var(--pink)]"}>
+                                Progressive: {chain.progressive_distance_m >= 0 ? "+" : ""}{chain.progressive_distance_m.toFixed(1)} m
+                              </span>
+                            </div>
+                            {passSteps.length > 0 && (
+                              <div className="flex flex-wrap gap-1.5 pt-0.5">
+                                {passSteps.map((s, idx) => (
+                                  <span
+                                    key={idx}
+                                    className={`rounded-md px-2 py-0.5 text-[10px] font-semibold tabular-nums ${
+                                      s.type === "shot"
+                                        ? "border border-[var(--pink)] text-[var(--pink)]"
+                                        : "border border-[var(--line)] bg-[var(--panel)] text-[var(--ink)]"
+                                    }`}
+                                  >
+                                    {s.type === "shot" ? "Shot" : `P${s.seq ?? idx + 1}`}: {s.length_m.toFixed(0)}m
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </section>
+              )}
+
               <section className="ng-panel p-5 space-y-5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display flex items-center gap-2 text-base font-bold text-[var(--ink)]">
