@@ -1,0 +1,28 @@
+{
+  "model_name": "RF-DETR-Large",
+  "task": "object-detection",
+  "dataset": "SoccerNet-Tracking",
+  "performance": {
+    "mAP@50": 0.857,
+    "mAP": 0.498,
+    "mAP@75": 0.52
+  },
+  "training": {
+    "epochs_completed": 4,
+    "dataset_size": 42750,
+    "batch_size": 4,
+    "learning_rate": 0.0001,
+    "hardware": "NVIDIA A100 40GB",
+    "training_time": "~14 hours"
+  },
+  "model_info": {
+    "parameters": "128M",
+    "architecture": "RF-DETR-Large",
+    "input_size": [
+      1280,
+      1280
+    ],
+    "checkpoint_size_gb": 1.46
+  },
+  "checkpoint_path": "/content/drive/MyDrive/rf-detr-soccernet-a100/rf_detr_training_20250728_142328/checkpoints/checkpoint_best_regular.pth"
+}

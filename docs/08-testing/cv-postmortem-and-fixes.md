@@ -3,7 +3,7 @@
 - **Date:** `2026-12-27`
 - **Primary Test Match:** `Croatia 1-1 Czechia (EURO 2020 VIP Tactical Camera)` — `25:00–25:30` (`30.0s`, `750` frames @ `25fps`, `1080p AV1`, `LOOCV = 0.80–0.83m`, `100.0%` calibration)
 - **Additional Benchmark Clips:** `CV_Task.mkv` (`720p`, smoke + Arabic LED banners), `08fd33_0.mp4` (`1080p`), `brazil_vs_france_part_01/02.mp4` (`480p`)
-- **Verification Status:** **`32/32` backend pytest tests PASSED** (`6` new regression tests in `apps/backend/tests/test_cv_postmortem_fixes.py`), **`py_compile` clean**, and **live 30s end-to-end visual verification passed** (`apps/backend/data/jobs/croatia_cz_tactical_fixed/side_by_side.mp4`).
+- **Verification Status:** **`37/37` backend pytest tests PASSED** (`11` regression tests in `apps/backend/tests/test_cv_postmortem_fixes.py`), **`py_compile` clean**, and **live 30s end-to-end visual verification passed** (`apps/backend/data/jobs/croatia_cz_tactical_cleanball/side_by_side.mp4`).
 
 ---
 
@@ -141,3 +141,66 @@ During the separate-model video render, a simplified velocity-gated function (`b
 6. **Never let a low-confidence full-frame hit skip high-resolution tiling (`InferenceSlicer` / `2×2 SAHI`).**
 7. **Never stamp a model source (`gemini_vlm`) or report a prior-shrunk/extrapolated stat as directly observed.**
 8. **Never benchmark detectors through a throwaway tracking helper — always run the real pipeline tracker and save regression tests for every bug found.**
+
+---
+
+## 5. Radical Ball-Stack Cleanup — Single Source of Truth (`-82` Lines)
+
+A follow-up forensic audit across every ball stage on the exact same `750` frames (`yolo_dets.parquet` + `homographies.npz`) exposed **7 overlapping ball layers** causing silent drops, alternating-frame ping-pong, and `239 m/s` teleports:
+1. `_filter_valid_ball_points` missed camera-locked foreground static dots (e.g. `px≈(805–824, 674–693)` drifting `>=2m` in projected `ym` while pinned on screen during camera pan).
+2. `_clean_chunk_ball_positions` dumped up to `5` disjoint DP chains into one flat dict, causing **`1350–1576 m/s` frame-to-frame ping-pong** (`109` suspicious jumps, up to `840px / 63m` in 1 frame).
+3. Redundant forward greedy Kalman inside `_track_and_bridge_ball_chunk` **dropped `114` real Stage-1 frames (`454 → 340`)**, including `7/12` frames (`f=47..53`, `conf=0.85–0.86`) of the textbook lofted switch (`1.72–2.20s`), because projecting aerial balls (`z > 0`) onto `z=0` stretched metric speed to `~53 m/s` while pixel motion remained a smooth `15–21 px/frame`.
+4. `occluded_carrier` attached using `46.75px` with no incoming slow-speed or metric check, causing a **`4.60s → 4.64s = 9.6m (239.0 m/s)` teleport**.
+5. Hidden `0.85s` linear bridge at the end of `_track_and_bridge_ball_chunk` modified only `ball_m` (desyncing `ball_px` `577` vs `ball_m` `578`).
+6. `interpolate_global_ball_spline` used `0.75s` and looser bounds **`±54.0 × ±35.5m`**.
+7. `tactical_2d.py` added a hidden extra **`1.25s` `bridged_ball`** loop visible only on 2D.
+
+### Architectural Replacement (`events.py`, `pipeline.py`, `tactical_2d.py`)
+- **Stage 1 (`_filter_valid_ball_points`):** Kept `52.8 × 34.2m`, stationary rejection, and `pitch_replay` spot guard, **plus** camera-locked pixel artifact detection (`<=5px` for `>=0.9s` while projected pitch coordinate shifts `>=1.8m`).
+- **Stage 2 (`_clean_chunk_ball_positions`):** Single-chain **dual pixel + metric DP** (`ok_ground | ok_aerial` keeping smooth `15–21 px/frame` aerial kicks up to `62 m/s` homography-stretched); secondary segments blocked within `±0.40s` of accepted frames so disjoint tracks can **never** interleave.
+- **Stage 3 (`_track_and_bridge_ball_chunk`):** Removed redundant forward Kalman and hidden `0.85s` `ball_m` loop. `occluded_carrier` restricted strictly to **slow/ground balls (`<=9.0 m/s`)**, `<=0.85s`, `<=1.8m` attach, `>=70%` carrier visibility, and `<=2.5m` exit. Short-gap linear interpolation capped honestly at **`<=0.50s`**, with longer gaps left empty. Exact `ball_px == ball_m == ball_state` parity.
+- **Stage 4 (`interpolate_global_ball_spline`):** Default `max_gap_s=0.50`, velocity ceiling `34.0 * dt + 1.5`, clamped strictly to **`±52.8 × ±34.2m`**.
+- **Stage 5 (`tactical_2d.py`):** Removed the hidden `1.25s` `bridged_ball` loop; renders `dict(ball_pitch)` directly.
+
+### Before vs After (Same `750` Cached Frames + Live `croatia_cz_tactical_cleanball`)
+
+| Metric | Before (`croatia_cz_tactical_fixed`) | **After (`croatia_cz_tactical_cleanball`)** |
+|---|---:|---:|
+| Ball layers in pipeline | `7` overlapping layers | **`1` single source of truth (`-82` lines)** |
+| Aerial kick `f=43..55` (`conf=0.85`) kept | `5/12` (dropped 7!) | **`12/12` (100% kept!)** |
+| Stage 2 DP teleports | `109` (up to `840px / 1576 m/s`) | **`1` (`66px` in `0.08s`)** |
+| Stage 3 `observed` frames | `340` (`45.3%`) | **`350` (`46.7%`, zero ping-pong)** |
+| Stage 3 fast `occluded_carrier` (`>=18 m/s`) | `239.0 m/s` (`95` carrier frames) | **`0` (`15` slow-ball frames only)** |
+| `05–10s` / `10–15s` guessed `carrier` | `26` / `28` | **`1` / `0`** |
+| `bpx == bm` exact parity | `577 != 578` | **`545 == 545` (`True`)** |
+| Spline extra frames / bounds | `+20` (`±54.0 × ±35.5m`) | **`+0` (`52.44 × 34.09m <= 52.8 × 34.2m`)** |
+| Live Pass Chain #1 (`away`) | `5.68–7.24s`, `0 pass`, fake `shot` | **`0.08–6.28s`, `1 pass`, `57.5m` (`+44.9m`), `turnover`** |
+| Live Pass Chain #2 (`home`) | `13.08–14.52s`, `0 pass`, fake `shot` | **`13.12–15.12s`, `1 pass`, `35.3m` (`+19.9m`), `turnover`** |
+| Live Pass Chain #3 (`home`) | `24.12–26.72s`, `1 pass`, `18.0m` | **`24.08–26.68s`, `1 pass`, `18.7m` (`+17.7m`), `turnover`** |
+| `team_passes` / `team_shots` | `1` / `0` (chains falsely said `shot`) | **`2` / `0` (all 3 honestly `turnover`)** |
+| Backend `pytest` suite | `32/32` | **`37/37` PASSED (`+5` ball tests)** |
+
+*Known honest limitation:* On `00:03.5s` when the `7px` ball crosses directly over the bright red/white far-side `JUST EAT` LED board, `YOLO` misses it for `~0.52s–0.76s`; the pipeline leaves that gap honestly empty instead of inventing fake dots. Improving far-side recall requires fine-tuned temporal weights (`scripts/label_ball_frames.py` + `scripts/finetune_ball_models.py`).
+
+---
+
+## 6. Production Upgrade: 2-Stage Native 1:1 Dynamic-ROI + Tiled Ball Tracker (`NativeRoiBallTracker`)
+
+Full multi-frame temporal benchmarks (`WASB-HRNet`, `TrackNetV3/V4/V5`, Stage-1 + Stage-2 OHEM + all 15 `2^4-1` combinations) proved why low-resolution `512×288 @ 5fps` models still left 6-second blackouts on wide tactical cameras: downscaling `1920×1080 → 512×288` shrinks a `6–8px` far-side football to `~1.5px` (`14×` fewer pixels), and `5fps` turns passes into `70–100px` teleports.
+
+### Production Implementation
+- **New Module:** `modules/cv/step_01_detection_of_football/native_ball_tracker.py` (aliased at `modules/cv/services/native_ball_tracker.py`):
+  - **Stage B (Locked Dynamic Native 1:1 ROI):** Crops a single `512×512` (expanding to `768×768` on miss) native `1:1` window (`scale=1.0`, zero downsampling) around a 4-state `ConstantVelocityKalman` prediction. Runs fast `yolo-sn-ball-opt.pt` (`SoccerNet-v3D`, hardlinked into `apps/backend/data/models/yolo-sn-ball-opt.pt`) first, escalating to `football-ball-detection.pt` inside the same crop only when primary misses, is low-confidence (`<0.25`), or stays stationary for `>=12` frames.
+  - **Static-Lock Escape Heartbeat:** Uses fast `320×180` `cv2.phaseCorrelate` camera-pan compensation to track pitch-relative `static_streak`, running a global check at `16, 28, 40...` stationary frames to escape to any moving 2-model consensus ball and temporarily ban stuck phantom dots (`banned_spots`) without corrupting Kalman `statePre`.
+  - **Stage A (Global Native 1:1 Tiled Search):** Scans only the active playable pitch mask via overlapping `672×512` native tiles with 2-model consensus / 2-frame motion hysteresis.
+- **Detector & Pipeline Wiring (`detector_ab.py`, `pipeline.py`):**
+  - Replaced legacy 3-pass full-frame+ROI+2×2 ball detection and removed dead archived `wasb_ball` imports (`-107` net lines in `detector_ab.py`).
+  - Split `YoloDetector` into `detect_players()` + `detect_ball(..., frame_homographies=...)` (with backward-compatible `detect()`). `pipeline.py` now runs `AutoPitchCalibrator` **before** `detect_ball()`, feeding exact UEFA `52.5×34.2m` homography pitch masks directly into `NativeRoiBallTracker` on every chunk while preserving `events.py` as the single source of truth for global DP cleaning and `<=0.50s` spline interpolation.
+
+### Verified Results
+- **Standalone 25/30fps Native PoC (`apps/backend/data/jobs/native_roi_25fps_poc/`):**
+  - Unseen Bundesliga `08fd33_0.mp4` (`1080p @ 25fps`, `750f`): **`100.0%` F1 (`137/137`)**, `0.59px` native error, `96.8%` tracked (`94.3%` raw), `0.52s` max gap (down from `6s+`), `16.0 FPS`.
+  - Unseen AFC UAE vs Qatar `b3a112` (`720p @ 30fps`, `743f`, smoke + zoom): **`90.8%` F1** (`P=94.5%`, `R=87.3%`, `0.42px` error — up from `20.5%` single / `50.0%` best of 15 `512×288` temporal combos).
+- **Live End-to-End Production Verification (`apps/backend/data/jobs/prod_e2e_native_roi_08fd33/`):**
+  - Full `generate_preview_for_job` + `run_full_video_analysis` (`2 chunks @ 25.0 eff-fps`, `HIGH`, `750f`): **`100.0%` target visibility**, **`100.0%` homography calibration** (`LOOCV 0.77–1.20m`), continuous `overlay.mp4` + `tactical_2d.mp4` + `side_by_side.mp4` + `attack_map.png` capturing the full **5-pass `113.4m` (`+25.1m` progressive) sequence** right along the far LED touchline plus the subsequent **2-pass `50.4m` counter-attack**.
+- **Backend Test Suite:** **`38/38` PASSED** (including 2 new deterministic unit tests covering HSV + UEFA homography masks, native 1:1 tiles, 2-model fusion, `ROI_FAST`/`ROI_DUAL` escalation, and static-lock heartbeat escape).

@@ -579,7 +579,8 @@ def run_full_video_analysis(
                             continue
 
                         total_usable_frames += len(usable_frames)
-                        dets_local = det.detect(usable_frames)
+                        use_split_ball = hasattr(det, "detect_players") and hasattr(det, "detect_ball")
+                        dets_local = det.detect_players(usable_frames) if use_split_ball else det.detect(usable_frames)
                         tracks_chunk, lab_samples = _track_sampled_chunk(
                             sampled_wide=usable_frames,
                             segments=segments,
@@ -588,10 +589,6 @@ def run_full_video_analysis(
                             frame_offset=frame_offset,
                             tracker_state=tracker_state,
                         )
-
-                        dets_global = dets_local.copy()
-                        if not dets_global.empty:
-                            dets_global["frame"] = dets_global["frame"] + frame_offset
 
                         if chunk_idx == 0 and not preview_tracks_df.empty and not tracks_chunk.empty:
                             matched_tid = _match_preview_track_id(preview_tracks_df, tracks_chunk, target_track_id)
@@ -603,8 +600,8 @@ def run_full_video_analysis(
                             else:
                                 effective_tid = matched_tid
 
-                        # Calibrate chunk homographies BEFORE ReID stitching so metric pitch-space
-                        # kinematic gating can reject cross-teammate ID switches across camera pans!
+                        # Calibrate chunk homographies BEFORE ReID stitching AND Native 1:1 ROI ball tracking so
+                        # BOTH metric ReID gating and the ball tracker receive exact UEFA 52.5x34.2m pitch boundaries!
                         frame_homographies, cal_diag = pitch_calibrator.calibrate_chunk(
                             usable_frames=usable_frames,
                             segments=segments,
@@ -613,6 +610,19 @@ def run_full_video_analysis(
                             frame_offset=frame_offset,
                         )
                         all_frame_homographies.update(frame_homographies)
+
+                        if use_split_ball:
+                            ball_local = det.detect_ball(
+                                usable_frames,
+                                frame_homographies=frame_homographies,
+                                frame_offset=frame_offset,
+                            )
+                            if not ball_local.empty:
+                                dets_local = pd.concat([dets_local, ball_local], ignore_index=True)
+
+                        dets_global = dets_local.copy()
+                        if not dets_global.empty:
+                            dets_global["frame"] = dets_global["frame"] + frame_offset
 
                         # 3-Layer Target Persistence + 5-second SigLIP Audit + Metric-Gated Intra-Chunk Stitching
                         frame_img_map = {lf: im for lf, im in usable_frames}
@@ -754,6 +764,7 @@ def run_full_video_analysis(
                                 "siglip_status": reid_diag["siglip_status"],
                                 "calibration_coverage_pct": cal_diag["coverage_pct"],
                                 "calibration_loocv_m": cal_diag["median_loocv_m"],
+                                "ball_tracker_stats": dict(getattr(det, "last_ball_stats", {}) or {}),
                                 "events": chunk_raw.model_dump(),
                             })
                         else:
@@ -867,9 +878,9 @@ def run_full_video_analysis(
         if not (writer.direct_h264 and overlay_out.is_file() and overlay_out.stat().st_size > 1000):
             _transcode_h264(raw_overlay, overlay_out, crf=plan.overlay_crf)
 
-        # Global Post-Chunk Ball Spline + Single-Source Pass-Chain Extraction (honest <= 0.75s bridging!)
+        # Single-source-of-truth post-chunk spline (<= 0.50s, strict 52.8x34.2m bounds) + Pass-Chain Extraction
         combined_pitch = pd.concat(all_pitch_dfs, ignore_index=True) if all_pitch_dfs else pd.DataFrame()
-        global_ball_m = interpolate_global_ball_spline(all_ball_pitch, all_broadcast_frames, fps=out_fps, max_gap_s=0.75)
+        global_ball_m = interpolate_global_ball_spline(all_ball_pitch, all_broadcast_frames, fps=out_fps, max_gap_s=0.50)
         # Back-project any spline-filled global pitch positions into broadcast pixel coords
         for gf_i, (xm_b, ym_b) in global_ball_m.items():
             if gf_i in all_ball_px_global:

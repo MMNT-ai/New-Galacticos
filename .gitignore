@@ -30,6 +30,9 @@ npm-debug.log*
 apps/backend/data/jobs/
 apps/backend/data/models/*.pt
 apps/backend/data/models/*.onnx
+modules/cv/soccernet_v3d_ball/weights/*.pt
+modules/cv/soccernet_v3d_ball/repo/
+modules/cv/rfdetr_soccernet/weights/
 data/models/
 data/ball_finetune_dataset/
 *.safetensors

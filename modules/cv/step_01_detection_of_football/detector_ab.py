@@ -29,40 +29,40 @@ def _models_cache_dir() -> Path:
 
 
 class YoloDetector:
-    """Batched FP16-capable Roboflow Sports Football YOLO detector (players/GK/ref + specialist ball model)."""
+    """Batched FP16 Roboflow Football YOLO (players/GK/ref) + 2-Stage Native 1:1 ROI Ball Tracker."""
 
     def __init__(
         self,
         model_name: str = "football-player-detection.pt",
         ball_model_name: Optional[str] = "football-ball-detection.pt",
+        primary_ball_model_name: Optional[str] = "yolo-sn-ball-opt.pt",
         resolution: int = 640,
         device: str = "auto",
         person_conf: float = 0.12,
         ball_conf: float = 0.15,
         batch: int = 8,
-        ball_backend: Literal["yolo", "wasb", "hybrid"] = "yolo",
-        wasb_thresh: float = 0.35,
+        ball_backend: Literal["native_roi", "yolo", "wasb", "hybrid"] = "native_roi",
     ):
         self.model_name = model_name
         self.ball_model_name = ball_model_name
+        self.primary_ball_model_name = primary_ball_model_name
         self.resolution = max(320, int(resolution))
         self.device = device
         self.person_conf = person_conf
         self.ball_conf = ball_conf
         self.batch = max(1, int(batch))
+        if ball_backend in ("wasb", "hybrid"):
+            logger.warning("ball_backend='%s' is archived; upgrading automatically to 'native_roi'.", ball_backend)
+            ball_backend = "native_roi"
         self.ball_backend = ball_backend
-        self.wasb_thresh = float(wasb_thresh)
         self.class_map: dict[int, str] = {}
-        self.ball_class_id: int = 0
         self.is_football_trained: bool = False
         self.has_ball_specialist: bool = False
         self._model: Any = None
-        self._ball_model: Any = None
-        self._wasb_model: Any = None
+        self._ball_tracker: Any = None
         self._resolved_device: str = "cpu"
         self._use_half: bool = False
-        # Persistent Ball-ROI state across chunks: [last_cx, last_cy, last_frame, vx_px_per_f, vy_px_per_f]
-        self._ball_mem: list[Any] = [None, None, -999, 0.0, 0.0]
+        self.last_ball_stats: dict[str, int] = {}
 
     @staticmethod
     def _build_class_map(names_obj: Any) -> dict[int, str]:
@@ -84,6 +84,22 @@ class YoloDetector:
             elif "ball" in low:
                 out[int(idx)] = "ball"
         return out or {0: "person", 32: "ball"}
+
+    def _resolve_ball_weight_paths(self, cache_dir: Path) -> tuple[Optional[Path], Optional[Path]]:
+        prim_path: Optional[Path] = None
+        if self.primary_ball_model_name:
+            p1 = cache_dir / self.primary_ball_model_name
+            p2 = Path(__file__).resolve().parents[1] / "soccernet_v3d_ball" / "weights" / self.primary_ball_model_name
+            if p1.is_file():
+                prim_path = p1
+            elif p2.is_file():
+                prim_path = p2
+        bak_path: Optional[Path] = None
+        if self.ball_model_name:
+            b1 = cache_dir / self.ball_model_name
+            if b1.is_file():
+                bak_path = b1
+        return prim_path, bak_path
 
     def _load(self) -> Any:
         if self._model is None:
@@ -115,59 +131,43 @@ class YoloDetector:
             self._model = YOLO(str(weights_path))
             self.class_map = self._build_class_map(getattr(self._model, "names", None))
 
-            if self.ball_backend in ("yolo", "hybrid") and self.ball_model_name:
-                bpath = cache_dir / self.ball_model_name
-                if bpath.is_file():
-                    self._ball_model = YOLO(str(bpath))
-                    bmap = self._build_class_map(getattr(self._ball_model, "names", None))
-                    self.ball_class_id = next((k for k, v in bmap.items() if v == "ball"), 0)
-                    self.has_ball_specialist = True
+            prim_w, bak_w = self._resolve_ball_weight_paths(cache_dir)
+            if prim_w is not None or bak_w is not None:
+                from .native_ball_tracker import NativeRoiBallTracker
 
-            if self.ball_backend in ("wasb", "hybrid"):
-                wpath = cache_dir / "wasb_soccer_best.pth.tar"
-                if wpath.is_file():
-                    from .wasb_ball import WasbBallDetector
-
-                    self._wasb_model = WasbBallDetector(wpath, device=self.device, score_thresh=self.wasb_thresh, batch_clips=8)
-                    self.has_ball_specialist = True
+                self._ball_tracker = NativeRoiBallTracker(
+                    primary_weights=prim_w,
+                    backup_weights=bak_w,
+                    device=self.device,
+                )
+                self.has_ball_specialist = True
         return self._model
 
     @property
     def display_label(self) -> str:
-        # Ensure metadata loaded if called after detect
         if self.is_football_trained and self.has_ball_specialist:
-            return f"Roboflow Football YOLO + Ball ({self.resolution}px)"
+            return f"Roboflow Football YOLO + Native 1:1 ROI Ball ({self.resolution}px)"
         if self.is_football_trained:
             return f"Roboflow Football YOLO ({self.resolution}px)"
         return f"YOLO11n FP16 ({self.resolution}px)"
 
-    def detect(self, frames: Iterable[tuple[int, np.ndarray]]) -> pd.DataFrame:
+    def detect_players(self, frames: Iterable[tuple[int, np.ndarray]]) -> pd.DataFrame:
+        """Run batched FP16 player/goalkeeper/referee detection (falls back to YOLO ball only if specialist absent)."""
         frame_list = list(frames)
         if not frame_list:
             return pd.DataFrame(columns=DET_COLUMNS)
+        model = self._load()
         rows: list[tuple[Any, ...]] = []
         pending: list[tuple[int, np.ndarray]] = []
-        min_conf = min(self.person_conf, self.ball_conf)
-        ball_mem = self._ball_mem
-        use_yolo_ball = self.ball_backend in ("yolo", "hybrid")
-        use_wasb_ball = self.ball_backend in ("wasb", "hybrid")
-
-        # Run temporal 3-frame WASB-SBDT Soccer ball detector across ordered sequence (22+ FPS on RTX 3050!)
-        wasb_ball_by_f: dict[int, list[tuple[float, float, float, float, float]]] = {}
-        if use_wasb_ball:
-            self._load()
-            if self._wasb_model is not None:
-                w_df = self._wasb_model.detect(frame_list)
-                if not w_df.empty:
-                    for r_w in w_df.itertuples(index=False):
-                        wasb_ball_by_f.setdefault(int(r_w.frame), []).append(
-                            (float(r_w.x1), float(r_w.y1), float(r_w.x2), float(r_w.y2), float(r_w.confidence))
-                        )
+        min_conf = self.person_conf if self.has_ball_specialist else min(self.person_conf, self.ball_conf)
+        target_classes = sorted(
+            cid for cid, role in self.class_map.items() if (role != "ball" or not self.has_ball_specialist)
+        )
+        if not target_classes:
+            target_classes = sorted(self.class_map.keys())
 
         def flush() -> None:
-            model = self._load()
             imgs = [im for _, im in pending]
-            target_classes = sorted(self.class_map.keys())
             preds = model.predict(
                 imgs,
                 imgsz=self.resolution,
@@ -177,175 +177,21 @@ class YoloDetector:
                 half=self._use_half,
                 verbose=False,
             )
-
-            ball_preds = None
-            if self._ball_model is not None:
-                ball_imgsz = max(self.resolution, 1280) if self._resolved_device != "cpu" else self.resolution
-                ball_preds = self._ball_model.predict(
-                    imgs,
-                    imgsz=ball_imgsz,
-                    conf=self.ball_conf,
-                    classes=[self.ball_class_id],
-                    device=self._resolved_device,
-                    half=self._use_half,
-                    verbose=False,
-                )
-
-            for idx, ((f, im_orig), pred) in enumerate(zip(pending, preds)):
+            for (f, _), pred in zip(pending, preds):
                 f_i = int(f)
-                # Reset ball memory cleanly if a new video/chunk starts with non-monotonic or distant frame index
-                if ball_mem[2] != -999 and (f_i < int(ball_mem[2]) or (f_i - int(ball_mem[2])) > 45):
-                    ball_mem[:] = [None, None, -999, 0.0, 0.0]
-
                 boxes = pred.boxes
-                has_specialist_ball = False
-                frame_ball_cands: list[tuple[float, float, float]] = []  # (cx, cy, conf)
-                if ball_preds is not None and idx < len(ball_preds):
-                    bboxes = ball_preds[idx].boxes
-                    if bboxes is not None and len(bboxes) > 0:
-                        b_xyxy = bboxes.xyxy.detach().cpu().numpy()
-                        b_confs = bboxes.conf.detach().cpu().numpy()
-                        for box, conf in zip(b_xyxy, b_confs):
-                            cf = float(conf)
-                            if cf >= self.ball_conf:
-                                has_specialist_ball = True
-                                rows.append((f_i, float(box[0]), float(box[1]), float(box[2]), float(box[3]), cf, "ball"))
-                                frame_ball_cands.append((float((box[0] + box[2]) * 0.5), float((box[1] + box[3]) * 0.5), cf))
-
-                # Second-pass Ball-ROI Zoom when full-frame ball detector misses briefly (blurred/tiny/partial occlusion)
-                if not has_specialist_ball and self._ball_model is not None and ball_mem[0] is not None:
-                    df_miss = f_i - int(ball_mem[2])
-                    if 0 < df_miss <= 18:
-                        ih, iw = im_orig.shape[:2]
-                        damp = 0.85 ** df_miss
-                        pcx = float(ball_mem[0]) + float(ball_mem[3]) * min(df_miss, 6) * damp
-                        pcy = float(ball_mem[1]) + float(ball_mem[4]) * min(df_miss, 6) * damp
-                        half_roi = min(300, 208 + df_miss * 6)
-                        ox1 = max(0, min(iw - 64, int(round(pcx - half_roi))))
-                        oy1 = max(0, min(ih - 64, int(round(pcy - half_roi))))
-                        ox2 = min(iw, ox1 + half_roi * 2)
-                        oy2 = min(ih, oy1 + half_roi * 2)
-                        crop = im_orig[oy1:oy2, ox1:ox2]
-                        if crop.size > 0:
-                            roi_res = self._ball_model.predict(
-                                [crop],
-                                imgsz=512,
-                                conf=max(0.10, self.ball_conf * 0.85),
-                                classes=[self.ball_class_id],
-                                device=self._resolved_device,
-                                half=self._use_half,
-                                verbose=False,
-                            )
-                            if roi_res and roi_res[0].boxes is not None and len(roi_res[0].boxes) > 0:
-                                r_xyxy = roi_res[0].boxes.xyxy.detach().cpu().numpy()
-                                r_confs = roi_res[0].boxes.conf.detach().cpu().numpy()
-                                for rbox, rcf_raw in zip(r_xyxy, r_confs):
-                                    rcf = float(rcf_raw)
-                                    gx1, gy1 = float(rbox[0] + ox1), float(rbox[1] + oy1)
-                                    gx2, gy2 = float(rbox[2] + ox1), float(rbox[3] + oy1)
-                                    has_specialist_ball = True
-                                    rows.append((f_i, gx1, gy1, gx2, gy2, rcf, "ball"))
-                                    frame_ball_cands.append(((gx1 + gx2) * 0.5, (gy1 + gy2) * 0.5, rcf))
-
-                # Third-pass 2x2 Overlapping SAHI-Style Pitch Tiling (Roboflow Sports pattern):
-                # Trigger BOTH when full-frame misses AND when only low-confidence (< 0.45) candidates fired
-                # so a single 0.16 white-sock/camera-rig false positive never suppresses tiling!
-                max_ball_cf = max((c[2] for c in frame_ball_cands), default=0.0)
-                if (not has_specialist_ball or max_ball_cf < 0.45) and self._ball_model is not None and self._resolved_device != "cpu":
-                    ih, iw = im_orig.shape[:2]
-                    if iw >= 800 and ih >= 450:
-                        y_top = int(round(ih * 0.18))  # skip top TV scoreboard/upper stands
-                        ov_x, ov_y = int(round(iw * 0.10)), int(round(ih * 0.12))
-                        mid_x = iw // 2
-                        mid_y = y_top + (ih - y_top) // 2
-                        tile_specs = [
-                            (0, y_top, min(iw, mid_x + ov_x), min(ih, mid_y + ov_y)),
-                            (max(0, mid_x - ov_x), y_top, iw, min(ih, mid_y + ov_y)),
-                            (0, max(y_top, mid_y - ov_y), min(iw, mid_x + ov_x), ih),
-                            (max(0, mid_x - ov_x), max(y_top, mid_y - ov_y), iw, ih),
-                        ]
-                        tiles = [im_orig[ty1:ty2, tx1:tx2] for tx1, ty1, tx2, ty2 in tile_specs]
-                        tile_res = self._ball_model.predict(
-                            tiles,
-                            imgsz=640,
-                            conf=max(0.18, self.ball_conf * 1.2),
-                            classes=[self.ball_class_id],
-                            device=self._resolved_device,
-                            half=self._use_half,
-                            verbose=False,
-                        )
-                        tile_boxes: list[tuple[float, float, float, float, float]] = []
-                        for (tx1, ty1, _, _), tr in zip(tile_specs, tile_res):
-                            if tr.boxes is None or len(tr.boxes) == 0:
-                                continue
-                            t_xyxy = tr.boxes.xyxy.detach().cpu().numpy()
-                            t_confs = tr.boxes.conf.detach().cpu().numpy()
-                            for tbox, tcf_raw in zip(t_xyxy, t_confs):
-                                tile_boxes.append((float(tbox[0] + tx1), float(tbox[1] + ty1), float(tbox[2] + tx1), float(tbox[3] + ty1), float(tcf_raw)))
-                        # Clean cross-tile NMS (IoU >= 0.40 or center <= 12px) against existing boxes & tile duplicates
-                        tile_boxes.sort(key=lambda b: b[4], reverse=True)
-                        for gx1, gy1, gx2, gy2, tcf in tile_boxes:
-                            gcx, gcy = (gx1 + gx2) * 0.5, (gy1 + gy2) * 0.5
-                            dup = any(float(np.hypot(gcx - ex, gcy - ey)) <= 12.0 for ex, ey, _ in frame_ball_cands)
-                            if not dup:
-                                has_specialist_ball = True
-                                rows.append((f_i, gx1, gy1, gx2, gy2, tcf, "ball"))
-                                frame_ball_cands.append((gcx, gcy, tcf))
-
-                # Append WASB temporal ball candidates (primary in 'wasb' mode, rescue/fusion in 'hybrid' mode)
-                if use_wasb_ball and f_i in wasb_ball_by_f:
-                    if self.ball_backend == "wasb" or (self.ball_backend == "hybrid" and not has_specialist_ball):
-                        for wx1, wy1, wx2, wy2, wcf in wasb_ball_by_f[f_i]:
-                            has_specialist_ball = True
-                            rows.append((f_i, wx1, wy1, wx2, wy2, wcf, "ball"))
-                            frame_ball_cands.append(((wx1 + wx2) * 0.5, (wy1 + wy2) * 0.5, wcf))
-
-                if boxes is not None and len(boxes) > 0:
-                    xyxy = boxes.xyxy.detach().cpu().numpy()
-                    confs = boxes.conf.detach().cpu().numpy()
-                    clss = boxes.cls.detach().cpu().numpy()
-                    for box, conf, cid in zip(xyxy, confs, clss):
-                        role = self.class_map.get(int(cid))
-                        if role == "ball" and (has_specialist_ball or not use_yolo_ball):
-                            continue
-                        thresh = self.ball_conf if role == "ball" else self.person_conf
-                        if role in ("person", "ball", "referee", "goalkeeper") and float(conf) >= thresh:
-                            cf = float(conf)
-                            rows.append((f_i, float(box[0]), float(box[1]), float(box[2]), float(box[3]), cf, role))
-                            if role == "ball":
-                                frame_ball_cands.append((float((box[0] + box[2]) * 0.5), float((box[1] + box[3]) * 0.5), cf))
-
-                # Anti-false-positive ball_mem update: prefer candidate nearest predicted ball position so
-                # a bright white sock on the opposite wing never hijacks the ROI zoom!
-                if frame_ball_cands:
-                    chosen_mem: Optional[tuple[float, float, float]] = None
-                    if ball_mem[0] is not None and 0 < (f_i - int(ball_mem[2])) <= 12:
-                        dt_f = float(f_i - int(ball_mem[2]))
-                        pred_bx = float(ball_mem[0]) + float(ball_mem[3]) * min(dt_f, 5.0)
-                        pred_by = float(ball_mem[1]) + float(ball_mem[4]) * min(dt_f, 5.0)
-                        max_jump = max(110.0, 48.0 * dt_f)
-                        near_cands = [c for c in frame_ball_cands if float(np.hypot(c[0] - pred_bx, c[1] - pred_by)) <= max_jump]
-                        if near_cands:
-                            chosen_mem = max(near_cands, key=lambda c: c[2] - 0.0015 * float(np.hypot(c[0] - pred_bx, c[1] - pred_by)))
-                        else:
-                            hi_c = max(frame_ball_cands, key=lambda c: c[2])
-                            if hi_c[2] >= 0.48:
-                                chosen_mem = hi_c
-                    else:
-                        chosen_mem = max(frame_ball_cands, key=lambda c: c[2])
-
-                    if chosen_mem is not None:
-                        ncx, ncy, _ = chosen_mem
-                        if ball_mem[0] is not None and 0 < (f_i - int(ball_mem[2])) <= 6:
-                            dt_f = float(f_i - int(ball_mem[2]))
-                            vx_new = (ncx - float(ball_mem[0])) / dt_f
-                            vy_new = (ncy - float(ball_mem[1])) / dt_f
-                            if float(np.hypot(vx_new, vy_new)) <= 65.0:
-                                ball_mem[3] = 0.5 * float(ball_mem[3]) + 0.5 * vx_new
-                                ball_mem[4] = 0.5 * float(ball_mem[4]) + 0.5 * vy_new
-                        else:
-                            ball_mem[3], ball_mem[4] = 0.0, 0.0
-                        ball_mem[0], ball_mem[1], ball_mem[2] = ncx, ncy, f_i
+                if boxes is None or len(boxes) == 0:
+                    continue
+                xyxy = boxes.xyxy.detach().cpu().numpy()
+                confs = boxes.conf.detach().cpu().numpy()
+                clss = boxes.cls.detach().cpu().numpy()
+                for box, conf, cid in zip(xyxy, confs, clss):
+                    role = self.class_map.get(int(cid))
+                    if role == "ball" and self.has_ball_specialist:
+                        continue
+                    thresh = self.ball_conf if role == "ball" else self.person_conf
+                    if role in ("person", "ball", "referee", "goalkeeper") and float(conf) >= thresh:
+                        rows.append((f_i, float(box[0]), float(box[1]), float(box[2]), float(box[3]), float(conf), role))
             pending.clear()
 
         for item in frame_list:
@@ -356,12 +202,59 @@ class YoloDetector:
             flush()
         return pd.DataFrame(rows, columns=DET_COLUMNS)
 
+    def detect_ball(
+        self,
+        frames: Iterable[tuple[int, np.ndarray]],
+        *,
+        frame_homographies: Optional[dict[int, np.ndarray]] = None,
+        frame_offset: int = 0,
+    ) -> pd.DataFrame:
+        """Run 2-Stage Native 1:1 Dynamic ROI + Tiled ball detection with optional UEFA homography pitch masks."""
+        frame_list = list(frames)
+        if not frame_list:
+            self.last_ball_stats = {}
+            return pd.DataFrame(columns=DET_COLUMNS)
+        self._load()
+        if self._ball_tracker is None:
+            self.last_ball_stats = {}
+            return pd.DataFrame(columns=DET_COLUMNS)
+        bdf = self._ball_tracker.detect(
+            frame_list,
+            frame_homographies=frame_homographies,
+            frame_offset=frame_offset,
+        )
+        self.last_ball_stats = dict(getattr(self._ball_tracker, "last_stats", {}))
+        return bdf
+
+    def detect(
+        self,
+        frames: Iterable[tuple[int, np.ndarray]],
+        *,
+        frame_homographies: Optional[dict[int, np.ndarray]] = None,
+        frame_offset: int = 0,
+    ) -> pd.DataFrame:
+        frame_list = list(frames)
+        if not frame_list:
+            return pd.DataFrame(columns=DET_COLUMNS)
+        p_df = self.detect_players(frame_list)
+        if not self.has_ball_specialist:
+            return p_df
+        b_df = self.detect_ball(
+            frame_list,
+            frame_homographies=frame_homographies,
+            frame_offset=frame_offset,
+        )
+        if b_df.empty:
+            return p_df
+        if p_df.empty:
+            return b_df
+        return pd.concat([p_df, b_df], ignore_index=True)
+
     def release(self) -> None:
         self._model = None
-        self._ball_model = None
-        if self._wasb_model is not None:
-            self._wasb_model.release()
-            self._wasb_model = None
+        if self._ball_tracker is not None:
+            self._ball_tracker.release()
+            self._ball_tracker = None
         gc.collect()
         try:
             import torch

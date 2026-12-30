@@ -580,22 +580,9 @@ def render_tactical_replay(
     gy_1d = np.linspace(-pitch_width * 0.5 + 0.5, pitch_width * 0.5 - 0.5, int(round(pitch_width)), dtype=np.float32)
     grid_x, grid_y = np.meshgrid(gx_1d, gy_1d)
 
-    # Smooth & bridge brief homography gaps in both players and ball
+    # Smooth & bridge brief homography gaps in players; keep ball strictly identical to global single source of truth
     smooth_pitch = _smooth_and_bridge_pitch_df(pitch_df, render_frames, fps=fps, pitch_length=pitch_length, pitch_width=pitch_width)
     bridged_ball: dict[int, tuple[float, float]] = dict(ball_pitch)
-    b_keys = sorted(bridged_ball.keys())
-    for idx_b in range(len(b_keys) - 1):
-        fa, fb = b_keys[idx_b], b_keys[idx_b + 1]
-        gap_s = (fb - fa) / max(1.0, fps)
-        if 1 < (fb - fa) and gap_s <= 1.25:
-            xa, ya = bridged_ball[fa]
-            xb, yb = bridged_ball[fb]
-            if math.hypot(xb - xa, yb - ya) <= 32.0 * gap_s + 2.5:
-                span = float(fb - fa)
-                for gf in render_frames:
-                    if fa < gf < fb and gf not in bridged_ball:
-                        a = float(gf - fa) / span
-                        bridged_ball[gf] = (xa + (xb - xa) * a, ya + (yb - ya) * a)
 
     home_dir, away_dir = _infer_attack_dirs(smooth_pitch, team_map)
     target_speeds = _compute_target_speeds(smooth_pitch, target_tid, fps=fps, max_cap_kmh=max_speed_cap_kmh)

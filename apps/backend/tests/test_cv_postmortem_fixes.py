@@ -51,30 +51,130 @@ def test_warp_bytetrack_state_rotates_velocity_and_rejects_outliers() -> None:
     assert np.allclose(t_bad.mean[4:6], [5.0, 1.0])
 
 
-def test_wasb_letterbox_unpads_round_ball_accurately() -> None:
-    from modules.cv.step_01_detection_of_football.wasb_ball import WasbBallDetector, _extract_heatmap_peaks
+def test_native_ball_tracker_pitch_masks_and_native_tiles() -> None:
+    """Verify HSV pitch mask, strict UEFA homography mask, and 1:1 native tile coverage."""
+    from modules.cv.services.native_ball_tracker import (
+        build_homography_pitch_mask,
+        build_pitch_mask,
+        make_native_tiles,
+    )
 
-    det = WasbBallDetector.__new__(WasbBallDetector)
-    det.inp_w, det.inp_h = 512, 288
+    # Synthetic 1920x1080 frame: dark crowd top [0:220], green pitch [220:980], bench bottom [980:1080]
+    im = np.zeros((1080, 1920, 3), dtype=np.uint8)
+    im[220:980, 40:1880] = (40, 145, 55)  # BGR green turf
+    mask = build_pitch_mask(im, top_air_pad=40, bot_pad=10)
+    assert mask[60, 960] == 0        # Top scoreboard/crowd excluded
+    assert mask[540, 960] == 255     # Center pitch included
+    assert mask[1050, 960] == 0      # Bottom bench / spare-ball zone excluded
 
-    # Ultra-wide pitch-band crop (1280x432) -> scale = 512/1280 = 0.4, pad_y = (288 - 173)//2 = 57
-    dummy = np.zeros((432, 1280, 3), dtype=np.uint8)
-    _arr, (scale, pad_x, pad_y) = det._prep_frame_letterbox(dummy)
-    assert abs(scale - 0.4) < 1e-6
-    assert pad_x == 0.0
-    assert 56.0 <= pad_y <= 58.0
+    # Homography mapping img -> pitch: x_m = (x_px - 960) * 0.06, y_m = (y_px - 540) * 0.08
+    # Goal line x = +52.5m sits at x_px = 960 + 52.5/0.06 = 1835 -> x_px=1890 (behind goal!) MUST be masked out!
+    H = np.array([[0.06, 0.0, -57.6], [0.0, 0.08, -43.2], [0.0, 0.0, 1.0]], dtype=np.float64)
+    hmask = build_homography_pitch_mask(H, 1920, 1080)
+    assert hmask is not None
+    assert hmask[540, 960] == 255    # Center spot inside pitch
+    assert hmask[540, 1890] == 0     # Behind goal line (x_m = +55.8m > 52.5m) strictly excluded!
+    assert hmask[50, 960] == 0       # Outside touchline (y_m = -39.2m) strictly excluded!
 
-    # Place heatmap peak at center of original (640, 216) -> heatmap pixel (256, 143)
-    hm = np.zeros((288, 512), dtype=np.float32)
-    hx = int(round(640.0 * scale + pad_x))
-    hy = int(round(216.0 * scale + pad_y))
-    hm[hy, hx] = 0.92
-    peaks = _extract_heatmap_peaks(hm, orig_w=1280, orig_h=432, score_thresh=0.5, letterbox_meta=(scale, pad_x, pad_y))
-    assert len(peaks) == 1
-    cx = (peaks[0][0] + peaks[0][2]) * 0.5
-    cy = (peaks[0][1] + peaks[0][3]) * 0.5
-    assert abs(cx - 640.0) <= 2.5
-    assert abs(cy - 216.0) <= 2.5
+    tiles = make_native_tiles(1920, 1080, hmask)
+    assert len(tiles) >= 4
+    # Every tile stays native 1:1 <= 672x512 and collectively covers center of pitch
+    assert all((x1 - x0) <= 672 and (y1 - y0) <= 512 for x0, y0, x1, y1 in tiles)
+    assert any(x0 <= 960 <= x1 and y0 <= 540 <= y1 for x0, y0, x1, y1 in tiles)
+
+
+def test_native_ball_tracker_roi_fast_dual_escalation_and_static_escape() -> None:
+    """Verify Stage-A global lock-on, Stage-B ROI_FAST, ROI_DUAL backup rescue, and static-lock heartbeat escape."""
+    import torch
+    from modules.cv.services.native_ball_tracker import NativeRoiBallTracker, fuse_ball_candidates
+
+    # 1) Candidate fusion prioritizes 2-model consensus
+    fused = fuse_ball_candidates([(100.0, 200.0, 0.50, 5.0)], [(104.0, 202.0, 0.60, 5.0), (500.0, 500.0, 0.80, 5.0)])
+    assert fused[0][4] == 2
+    assert abs(fused[0][0] - 102.2) < 1.5
+
+    class _Boxes:
+        def __init__(self, dets: list[tuple[float, float, float]]):
+            if dets:
+                arr = np.array([[x - 5, y - 5, x + 5, y + 5] for x, y, _ in dets], dtype=np.float32)
+                cfs = np.array([c for _, _, c in dets], dtype=np.float32)
+                cls = np.zeros(len(dets), dtype=np.float32)
+            else:
+                arr = np.zeros((0, 4), dtype=np.float32)
+                cfs = np.zeros((0,), dtype=np.float32)
+                cls = np.zeros((0,), dtype=np.float32)
+            self.xyxy = torch.from_numpy(arr)
+            self.conf = torch.from_numpy(cfs)
+            self.cls = torch.from_numpy(cls)
+
+        def __len__(self) -> int:
+            return len(self.conf)
+
+    class _Res:
+        def __init__(self, dets: list[tuple[float, float, float]]):
+            self.boxes = _Boxes(dets)
+
+    class _MockYolo:
+        def __init__(self, fn):
+            self.names = {0: "ball"}
+            self._fn = fn
+
+        def predict(self, crops, **kwargs):
+            return [_Res(self._fn(crop)) for crop in crops]
+
+    # Encode each frame index into top-left pixel [0,0,0] and draw a white marker at simulated ball pos!
+    # Simpler: draw a unique color-coded dot on a green 1920x1080 frame:
+    #   - Red-ish channel R=250 marks primary-visible ball
+    #   - Blue-ish channel B=250 marks backup-visible ball
+    def _find_dots(crop: np.ndarray, ch: int, conf_val: float) -> list[tuple[float, float, float]]:
+        ys, xs = np.where(crop[:, :, ch] >= 240)
+        if len(xs) == 0:
+            return []
+        # Cluster disconnected dots cleanly
+        mask = (crop[:, :, ch] >= 240).astype(np.uint8)
+        n_l, lbl = __import__("cv2").connectedComponents(mask)
+        out = []
+        for m in range(1, n_l):
+            my, mx = np.where(lbl == m)
+            out.append((float(mx.mean()), float(my.mean()), conf_val))
+        return out
+
+    prim_mock = _MockYolo(lambda crop: _find_dots(crop, ch=2, conf_val=0.72))  # R channel
+    bak_mock = _MockYolo(lambda crop: _find_dots(crop, ch=0, conf_val=0.80))   # B channel
+
+    tracker = NativeRoiBallTracker(primary_model=prim_mock, backup_model=bak_mock)
+    frames = []
+    # 25 frames:
+    #   f=0..3: moving ball from (400,500) -> (460,500) seen by BOTH -> locks via GLOBAL then ROI_FAST!
+    #   f=4: primary misses (only B channel lit at 480,500) -> backup rescues via ROI_DUAL!
+    #   f=5..24: dead-still phantom dot at (480,500) seen by BOTH, while real 2-model ball moves at (1200,500)!
+    #            At static_streak==24 heartbeat triggers -> escapes to (1200,500) and bans (480,500)!
+    for f in range(25):
+        im = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        im[160:940, 20:1900] = (30, 140, 40)  # green pitch
+        if f <= 3:
+            bx = 400 + f * 20
+            im[496:504, bx - 4 : bx + 4] = (250, 140, 250)  # BOTH R & B
+        elif f == 4:
+            bx = 480
+            im[496:504, bx - 4 : bx + 4] = (250, 140, 40)   # ONLY B (backup rescue!)
+        else:
+            # Stuck static dot at (480, 500) seen by BOTH
+            im[496:504, 476:484] = (250, 140, 250)
+            # Real moving ball far away at x = 1200 + (f-5)*10 seen by BOTH
+            rx = 1200 + (f - 5) * 10
+            im[496:504, rx - 4 : rx + 4] = (250, 140, 250)
+        frames.append((f, im))
+
+    dets = tracker.detect(frames)
+    assert len(dets) == 25
+    assert tracker.last_stats["roi_fast"] >= 2          # Fast single-crop path used while moving!
+    assert tracker.last_stats["roi_dual"] >= 1          # Backup rescued f=4!
+    assert tracker.last_stats["heartbeat_escapes"] >= 1 # Escaped stuck static dot to real moving ball!
+    # Final frame MUST be locked onto the real moving ball near x=1390, NOT stuck at x=480!
+    last_row = dets[dets.frame == 24].iloc[0]
+    last_cx = 0.5 * (float(last_row.x1) + float(last_row.x2))
+    assert last_cx > 1100.0
 
 
 def test_events_filters_camera_rig_stationary_and_spots() -> None:
@@ -224,3 +324,134 @@ def test_lab_team_clustering_rescues_dark_players_and_flags_outlier_refs() -> No
     assert tmap[1] == "home"
     assert tmap[12] == "away"      # Rescued from false YOLO 'referee' label!
     assert tmap[13] == "other"     # Outlier neon/ref/GK excluded from team clusters (matches repo convention)!
+
+
+def test_fast_aerial_ball_kept_and_no_carrier_teleport() -> None:
+    """Aerial kick stretched to ~53 m/s on z=0 keeps all frames and NEVER triggers a fast carrier teleport."""
+    from modules.cv.step_05_chunked_video_orchestration.cv.events import (
+        _clean_chunk_ball_positions,
+        _track_and_bridge_ball_chunk,
+    )
+
+    # Homography maps 1px -> 0.1m (so 21 px/frame @ 25fps == 52.5 m/s stretched metric speed!)
+    H_scale = np.array([[0.1, 0.0, -40.0], [0.0, 0.1, -20.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    fh = {f: H_scale for f in range(40)}
+
+    b_rows = []
+    t_rows = []
+    # 12-frame smooth aerial flight (frames 0..11, 21 px/frame = 52.5 m/s metric, conf=0.85)
+    for f in range(12):
+        bx = 100.0 + f * 21.0
+        by = 200.0 + f * 5.0
+        b_rows.append((f, bx - 4, by - 4, bx + 4, by + 4, 0.85, "ball"))
+    # Player standing right near disappearance point (frame 11)
+    last_bx, last_by = 100.0 + 11 * 21.0, 200.0 + 11 * 5.0
+    for f in range(40):
+        t_rows.append((f, last_bx - 10, last_by - 50, last_bx + 10, last_by + 2, 0.92, "person", 5))
+    # Ball reappears far away (10m away!) at frame 20 (0.36s gap)
+    b_rows.append((20, last_bx + 96, last_by - 4, last_bx + 104, last_by + 4, 0.82, "ball"))
+    b_rows.append((21, last_bx + 116, last_by - 4, last_bx + 124, last_by + 4, 0.82, "ball"))
+
+    balls_df = pd.DataFrame(b_rows, columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls"])
+    tracks_df = pd.DataFrame(t_rows, columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls", "track_id"])
+
+    dp_px, _ = _clean_chunk_ball_positions(balls_df, fps=25.0, eff_fps=25.0, med_h_px=55.0, frame_homographies=fh)
+    assert sum(1 for f in range(12) if f in dp_px) == 12  # 100% of aerial kick preserved!
+
+    bpx, bm, bst = _track_and_bridge_ball_chunk(
+        balls_df, tracks_df, fps=25.0, eff_fps=25.0, med_h_px=55.0, frame_homographies=fh, all_frames=list(range(25))
+    )
+    assert set(bpx.keys()) == set(bm.keys())
+    assert sum(1 for f in range(12) if bst.get(f) == "observed") == 12
+    # Must NOT attach fast ball to standing player #5 and teleport 10m!
+    assert all(bst.get(f) != "occluded_carrier" for f in range(12, 20))
+
+
+def test_dp_never_interleaves_disjoint_sock_track() -> None:
+    """Two disjoint candidate streams 700px apart MUST NOT ping-pong on alternating frames."""
+    from modules.cv.step_05_chunked_video_orchestration.cv.events import _clean_chunk_ball_positions
+
+    H_id = np.array([[0.08, 0.0, -40.0], [0.0, 0.08, -28.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+    fh = {f: H_id for f in range(30)}
+
+    rows = []
+    for f in range(30):
+        # True continuous ball stream (longer, 30 frames)
+        bx = 120.0 + f * 6.0
+        rows.append((f, bx - 4, 296.0, bx + 4, 304.0, 0.65, "ball"))
+        # Competing white-sock false track 700px away on alternating frames
+        if f % 2 == 1 and 4 <= f <= 24:
+            sx = 820.0 + (f - 4) * 3.0
+            rows.append((f, sx - 4, 616.0, sx + 4, 624.0, 0.85, "ball"))
+
+    df = pd.DataFrame(rows, columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls"])
+    dp_px, _ = _clean_chunk_ball_positions(df, fps=25.0, eff_fps=25.0, med_h_px=55.0, frame_homographies=fh)
+    assert len(dp_px) == 30
+    assert all(v[0] < 400.0 for v in dp_px.values())  # Zero interleaving with x=820 track!
+
+
+def test_gap_over_050s_stays_empty_and_camera_locked_dot_rejected() -> None:
+    """Pure 0.60s gaps stay honestly empty, and camera-locked screen dots drifting >=1.8m are dropped."""
+    from modules.cv.step_05_chunked_video_orchestration.cv.events import (
+        _filter_valid_ball_points,
+        _track_and_bridge_ball_chunk,
+    )
+
+    # 1) Pure 0.60s gap (frames 10..24 missing @ 25fps, no players) -> MUST stay empty!
+    b_rows = []
+    for f in list(range(0, 10)) + list(range(25, 35)):
+        bx = 150.0 + f * 4.0
+        b_rows.append((f, bx - 4, 296.0, bx + 4, 304.0, 0.80, "ball"))
+    empty_tracks = pd.DataFrame(columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls", "track_id"])
+    bpx, _, bst = _track_and_bridge_ball_chunk(
+        pd.DataFrame(b_rows, columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls"]),
+        empty_tracks,
+        fps=25.0,
+        eff_fps=25.0,
+        med_h_px=55.0,
+        all_frames=list(range(35)),
+    )
+    assert all(f not in bpx and f not in bst for f in range(10, 25))
+
+    # 2) Camera-locked foreground dot pinned at (500, 300) while panning homography drifts pitch x by 4.0m
+    fh_pan = {
+        f: np.array([[0.1, 0.0, -50.0 + f * 0.15], [0.0, 0.1, -20.0], [0.0, 0.0, 1.0]], dtype=np.float64)
+        for f in range(30)
+    }
+    cam_rows = [(f, 498.0, 298.0, 502.0, 302.0, 0.78, "ball") for f in range(30)]
+    arr = _filter_valid_ball_points(
+        pd.DataFrame(cam_rows, columns=["frame", "x1", "y1", "x2", "y2", "confidence", "cls"]),
+        fps=25.0,
+        eff_fps=25.0,
+        med_h_px=55.0,
+        frame_homographies=fh_pan,
+    )
+    assert len(arr) == 0
+
+
+def test_spline_strict_bounds_and_tactical_2d_single_source() -> None:
+    """Global spline defaults to <=0.50s clamped strictly to 52.8x34.2m; tactical_2d has no hidden 1.25s bridge."""
+    import inspect
+    from pathlib import Path
+    from modules.cv.step_05_chunked_video_orchestration.cv.events import (
+        STRICT_BALL_HALF_LENGTH_M,
+        STRICT_BALL_HALF_WIDTH_M,
+        interpolate_global_ball_spline,
+    )
+
+    sig = inspect.signature(interpolate_global_ball_spline)
+    assert sig.parameters["max_gap_s"].default == 0.50
+
+    # Values near touchline must stay clamped <= STRICT_BALL_HALF_WIDTH_M (34.2m), never 35.5m
+    edge_bm = {0: (52.5, 34.0), 1: (52.8, 34.2), 10: (52.8, 34.2), 11: (52.5, 34.0)}
+    filled = interpolate_global_ball_spline(edge_bm, list(range(12)), fps=25.0)
+    assert all(abs(x) <= STRICT_BALL_HALF_LENGTH_M and abs(y) <= STRICT_BALL_HALF_WIDTH_M for x, y in filled.values())
+
+    # Gap of 0.60s must stay empty under default max_gap_s=0.50
+    wide_bm = {0: (0.0, 0.0), 15: (6.0, 2.0)}
+    filled_wide = interpolate_global_ball_spline(wide_bm, list(range(16)), fps=25.0)
+    assert 7 not in filled_wide
+
+    # tactical_2d.py must NOT contain a hidden 1.25s ball bridge
+    t2d_src = Path(__file__).resolve().parents[3] / "modules/cv/step_05_chunked_video_orchestration/cv/tactical_2d.py"
+    assert "gap_s <= 1.25" not in t2d_src.read_text(encoding="utf-8")
