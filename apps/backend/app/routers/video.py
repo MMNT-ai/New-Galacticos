@@ -244,6 +244,17 @@ def select_target_track(job_id: str, req: TrackSelectRequest) -> VideoJobStatus:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
+@router.post("/api/jobs/{job_id}/cancel", response_model=VideoJobStatus)
+def cancel_video_job(job_id: str) -> VideoJobStatus:
+    ensure_initialized()
+    try:
+        return state.jobs.cancel_job(job_id)
+    except FileNotFoundError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
 @router.get("/api/jobs/{job_id}/report", response_model=VideoReportResponse)
 def get_video_report(job_id: str) -> VideoReportResponse:
     ensure_initialized()

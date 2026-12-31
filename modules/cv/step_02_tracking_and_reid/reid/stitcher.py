@@ -205,6 +205,8 @@ def _select_best_reid_candidate(
     fps: float,
     embedder: Optional[SigLIPAnchorEmbedder],
     frame_homographies: Optional[dict[int, np.ndarray]] = None,
+    jersey_map: Optional[dict[int, int]] = None,
+    target_jersey: Optional[int] = None,
 ) -> tuple[Optional[int], float, str]:
     """Rank non-referee tracklets via CMC-adjusted spatial bridge, 5-zone LAB gate, and batched SigLIP."""
     if candidates_df.empty:
@@ -293,6 +295,8 @@ def _select_best_reid_candidate(
                         else:
                             app_s = 0.75
                         score = 0.50 * prox_s + 0.50 * app_s
+                        if target_jersey is not None and jersey_map and tid in jersey_map:
+                            score += 0.18 if int(jersey_map[tid]) == int(target_jersey) else -0.22
                         if score > best_score:
                             best_score = score
                             best_tid = tid
@@ -396,6 +400,8 @@ def _select_best_reid_candidate(
         if sim < min_gate_c:
             continue
         rank = (0.65 * sim + 0.35 * m_prox) if m_prox is not None else sim
+        if target_jersey is not None and jersey_map and tid in jersey_map:
+            rank += 0.18 if int(jersey_map[tid]) == int(target_jersey) else -0.22
         if rank > best_rank:
             best_rank = rank
             best_sim = sim
@@ -418,6 +424,7 @@ def stitch_and_verify_chunk_tracks(
     eff_fps: float,
     embedder: Optional[SigLIPAnchorEmbedder],
     frame_homographies: Optional[dict[int, np.ndarray]] = None,
+    jersey_map: Optional[dict[int, int]] = None,
 ) -> tuple[pd.DataFrame, int, dict[str, Any]]:
     """Verify active target every 5s with SigLIP AND stitch dropped/cut tracklets within the same chunk."""
     diag: dict[str, Any] = {
@@ -504,6 +511,8 @@ def stitch_and_verify_chunk_tracks(
             fps=fps,
             embedder=embedder,
             frame_homographies=frame_homographies,
+            jersey_map=jersey_map,
+            target_jersey=(jersey_map.get(target_tid) if jersey_map else None),
         )
         if new_tid is None:
             if t_sub.empty:

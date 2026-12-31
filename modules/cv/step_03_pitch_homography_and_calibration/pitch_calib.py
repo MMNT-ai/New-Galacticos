@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from backend.app.core.config import settings
+from modules.cv.services.native_ball_tracker import _yolo_fp16_kwarg
 
 if str(settings.pitch_replay_dir / "src") not in sys.path:
     sys.path.insert(0, str(settings.pitch_replay_dir / "src"))
@@ -182,8 +183,8 @@ class AutoPitchCalibrator:
             preds = model.predict(
                 imgs,
                 device=self._device,
-                half=self._use_half,
                 verbose=False,
+                **_yolo_fp16_kwarg(self._use_half),
             )
             for lf, pred in zip(batch_lfs, preds):
                 kp = getattr(pred, "keypoints", None)

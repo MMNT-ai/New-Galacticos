@@ -2,38 +2,14 @@
 
 from __future__ import annotations
 
-import gc
-import json
 import logging
-import math
-import shutil
-import subprocess
 import sys
 import threading
-import uuid
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable, Optional
-
-import cv2
-import numpy as np
-import pandas as pd
+from typing import Optional
 
 from backend.app.core.config import settings
-from backend.app.schemas.api import (
-    FeatureFieldProvenance, FullPlayerReport, PhysicalTelemetrySummary, PlayerSummary,
-    PositionML, TrackCandidate, VideoEventEvidence, VideoJobStatus, VideoReportResponse,
-)
-from modules.cv.services.detector_ab import DetectorKind, create_detector
+from modules.cv.services.detector_ab import DetectorKind
 from modules.cv.services.hardware_profile import CVExecutionPlan, HardwareManager, HardwareProfileMode
-from backend.app.services.ml_service import MLScoutingService
-from modules.cv.services.pitch_calib import AutoPitchCalibrator, compute_chunk_metric_kinematics
-from modules.cv.services.reid import (
-    SigLIPAnchorEmbedder, TargetAnchorGallery, _sample_torso_lab, _select_best_reid_candidate,
-    _tracklet_summary, _zone_hsv_hist, estimate_pitch_cmc, extract_reid_descriptor,
-    get_shared_siglip, merge_reid_ema, reid_similarity, seed_gallery_from_preview,
-    stitch_and_verify_chunk_tracks, warp_bytetrack_state,
-)
 
 if str(settings.pitch_replay_dir / "src") not in sys.path:
     sys.path.insert(0, str(settings.pitch_replay_dir / "src"))
@@ -42,21 +18,7 @@ if str(settings.pitch_replay_dir) not in sys.path:
 if str(settings.ml_dir) not in sys.path:
     sys.path.insert(0, str(settings.ml_dir))
 
-from pitch_replay.extract.calibration import KeyframeFlowMapper, grass_mask, load_calibration  # noqa: E402
 from pitch_replay.extract.detect import DET_COLUMNS, RFDetrDetector  # noqa: E402
-from pitch_replay.extract.homography import project  # noqa: E402
-from pitch_replay.extract.pipeline import ExtractConfig, run_extract  # noqa: E402
-from pitch_replay.extract.shots import find_segments  # noqa: E402
-from pitch_replay.extract.teams import assign_roles, track_colours  # noqa: E402
-from pitch_replay.extract.track import track_people  # noqa: E402
-from pitch_replay.extract.video import VideoReader  # noqa: E402
-from pitch_replay.stats import attack_directions, possession, smoothed_speed, sprints, track_kinematics  # noqa: E402
-from pitch_replay.tracking import Segment  # noqa: E402
-from scouting_features.contracts import ML_INPUT_COLUMNS_41, BallProximityWindow, PlayerMetadataInput, RawMatchEvents  # noqa: E402
-from scouting_features.feature_builder import build_player_feature_vector  # noqa: E402
-from scouting_features.tracking_events import extract_events_from_clip  # noqa: E402
-from scouting_features.vlm_enricher import enrich_events_with_vlm  # noqa: E402
-from src.preprocessing import INPUT_COLS_41  # noqa: E402
 
 try:
     import supervision as sv  # type: ignore[import-untyped]
@@ -66,6 +28,11 @@ except ImportError as _exc:
     _CV_IMPORT_ERROR = str(_exc)
 
 logger = logging.getLogger(__name__)
+
+
+class JobCancelledError(RuntimeError):
+    """Raised cooperatively when a running CV job is cancelled via API."""
+
 
 # Single-GPU serialization lock & adaptive Hardware Profile controller
 _GPU_LOCK = threading.Lock()

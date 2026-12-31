@@ -24,7 +24,7 @@ export interface AiModelsListResponse {
 }
 
 export type HardwareProfileMode = "auto" | "low" | "medium" | "high";
-export type DetectorBackend = "rfdetr" | "yolo";
+export type DetectorBackend = "rfdetr" | "yolo" | "rfdetr_soccernet";
 
 export interface HardwareProfileStatusResponse {
   profile_mode: HardwareProfileMode;
@@ -516,6 +516,39 @@ export interface PassChain {
   segments: PassChainSegment[];
 }
 
+export interface AllPlayerStat {
+  track_id: number;
+  jersey_number: number | null;
+  team: "home" | "away" | string;
+  role: "goalkeeper" | "outfield" | string;
+  is_target: boolean;
+  frames_observed: number;
+  avg_x_m: number;
+  avg_y_m: number;
+  distance_m: number;
+  top_speed_kmh: number;
+  sprints: number;
+  touches: number;
+  passes_completed: number;
+  passes_received: number;
+  progressive_passes: number;
+  carries: number;
+  progressive_carries: number;
+  shots: number;
+  xt_pass: number;
+  xt_carry: number;
+  xt_generated: number;
+}
+
+export interface PassNetworkEdge {
+  from_tid: number;
+  to_tid: number;
+  team: "home" | "away" | string;
+  count: number;
+  total_xt: number;
+  progressive_count: number;
+}
+
 export interface TacticalReplaySummary {
   tactical_2d_generated: boolean;
   side_by_side_generated: boolean;
@@ -534,6 +567,14 @@ export interface TacticalReplaySummary {
   longest_pass_chain?: number;
   attack_map_generated?: boolean;
   attack_map_url?: string | null;
+  pass_network_generated?: boolean;
+  pass_network_url?: string | null;
+  home_xt?: number | null;
+  away_xt?: number | null;
+  progressive_passes_total?: number;
+  progressive_carries_total?: number;
+  all_players_stats?: AllPlayerStat[];
+  pass_network_edges?: PassNetworkEdge[];
   pass_chains?: PassChain[];
   layers_enabled: string[];
 }

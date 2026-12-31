@@ -59,7 +59,7 @@ class AiModelsListResponse(BaseModel):
 
 
 HardwareProfileMode = Literal["auto", "low", "medium", "high"]
-DetectorBackend = Literal["rfdetr", "yolo"]
+DetectorBackend = Literal["rfdetr", "yolo", "rfdetr_soccernet"]
 
 
 class HardwareProfileUpdateRequest(BaseModel):
@@ -587,6 +587,14 @@ class TacticalReplaySummary(BaseModel):
     longest_pass_chain: int = 0
     attack_map_generated: bool = False
     attack_map_url: Optional[str] = None
+    pass_network_generated: bool = False
+    pass_network_url: Optional[str] = None
+    home_xt: Optional[float] = None
+    away_xt: Optional[float] = None
+    progressive_passes_total: int = 0
+    progressive_carries_total: int = 0
+    all_players_stats: list[dict[str, Any]] = Field(default_factory=list)
+    pass_network_edges: list[dict[str, Any]] = Field(default_factory=list)
     pass_chains: list[dict[str, Any]] = Field(default_factory=list)
     layers_enabled: list[str] = Field(default_factory=list)
 

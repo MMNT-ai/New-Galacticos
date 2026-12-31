@@ -6,8 +6,10 @@ import base64
 import logging
 import os
 import re
+import socket
 import subprocess
 import tempfile
+import time
 import warnings
 from pathlib import Path
 from typing import Any, Optional
@@ -15,6 +17,26 @@ from typing import Any, Optional
 from .contracts import BallProximityWindow, PlayerMetadataInput, RawMatchEvents
 
 logger = logging.getLogger(__name__)
+
+LAST_VLM_DIAGNOSTICS: dict[str, Any] = {}
+
+
+def _probe_local_ollama(timeout_s: float = 0.8) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", 11434), timeout=timeout_s):
+            return True
+    except OSError:
+        return False
+
+
+def _diff_changed_fields(before: RawMatchEvents, after: RawMatchEvents) -> list[str]:
+    changed: list[str] = []
+    b_d = before.model_dump()
+    a_d = after.model_dump()
+    for k, bv in b_d.items():
+        if a_d.get(k) != bv:
+            changed.append(k)
+    return changed
 
 _STATS_PROMPT_TEMPLATE = """You are an expert StatsBomb-calibrated football video analyst.
 Review the trimmed player-proximity {media_kind} for target player `{player_name}` (track_id={track_id}, position={position_group}).
@@ -226,8 +248,9 @@ def _enrich_via_litellm_keyframes(
     api_key: str,
     base_url: Optional[str],
     model_name: str,
+    diagnostics: Optional[dict[str, Any]] = None,
 ) -> Optional[RawMatchEvents]:
-    """Run multimodal keyframe refinement via LiteLLM (NVIDIA NIM, OpenRouter, Groq Vision, Ollama, OpenAI)."""
+    """Run multimodal keyframe refinement via LiteLLM with multi-model resilience (no blind break on first 503)."""
     try:
         import litellm
 
@@ -257,15 +280,31 @@ def _enrich_via_litellm_keyframes(
     is_nvidia = "nvidia.com" in base.lower()
     is_openrouter = "openrouter.ai" in base.lower()
 
-    candidate_models = [model_name]
-    if is_nvidia and not _is_multimodal_nim_model(model_name):
-        candidate_models = [
+    candidate_models: list[str] = [model_name]
+    if is_nvidia:
+        # Resilient multi-family NIM VLM chain: if Nemotron's image-safety sidecar returns 503,
+        # continue cleanly to non-Nemotron multimodal models hosted on the same NIM endpoint!
+        nim_pool = [
+            "qwen/qwen4-35b-a3b",
+            "minimaxai/minimax-m3.1-flash",
+            "stepfun-ai/step-5-preview",
             "nvidia/nemotron-3.5-super-vl-120b-a12b",
             "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning",
-            model_name,
         ]
+        if not _is_multimodal_nim_model(model_name):
+            candidate_models = []
+        for m_alt in nim_pool:
+            if m_alt not in candidate_models:
+                candidate_models.append(m_alt)
+        candidate_models = candidate_models[:5]
+
+    if diagnostics is not None:
+        diagnostics.setdefault("attempted_models", [])
+        diagnostics.setdefault("errors", [])
 
     for cand_model in candidate_models:
+        if diagnostics is not None:
+            diagnostics["attempted_models"].append(f"{provider}:{cand_model}")
         if provider == "gemini":
             lm_model = cand_model if cand_model.startswith("gemini/") else f"gemini/{cand_model}"
         elif is_openrouter:
@@ -279,7 +318,7 @@ def _enrich_via_litellm_keyframes(
             "messages": [{"role": "user", "content": content_parts}],
             "temperature": 0.1,
             "max_tokens": 1800,
-            "timeout": 35,
+            "timeout": 25,
             "num_retries": 0,
             "drop_params": True,
         }
@@ -305,15 +344,21 @@ def _enrich_via_litellm_keyframes(
             if not txt:
                 txt = str(getattr(msg, "reasoning_content", None) or getattr(msg, "reasoning", None) or "").strip()
             if not txt:
+                if diagnostics is not None:
+                    diagnostics["errors"].append(f"{cand_model}: empty response")
                 continue
             refined = _parse_raw_events_json(txt)
-            return _clamp_refined_events(refined, heuristic_events)
+            clamped = _clamp_refined_events(refined, heuristic_events)
+            if diagnostics is not None:
+                diagnostics["succeeded_model"] = cand_model
+                diagnostics["provider_used"] = provider
+                diagnostics["changed_fields"] = _diff_changed_fields(heuristic_events, clamped)
+            return clamped
         except Exception as exc:
             err_s = str(exc)
-            if "content safety screening" in err_s.lower():
-                logger.warning("NVIDIA NIM image safety sidecar is temporarily unavailable (503); skipping remaining NIM VLM retries (%s).", cand_model)
-                break
-            logger.warning("LiteLLM VLM keyframe call failed (%s): %s", cand_model, err_s[:180])
+            if diagnostics is not None:
+                diagnostics["errors"].append(f"{cand_model}: {err_s[:140]}")
+            logger.warning("LiteLLM VLM keyframe call failed (%s): %s — trying next model.", cand_model, err_s[:160])
             continue
     return None
 
@@ -330,24 +375,46 @@ def enrich_events_with_vlm(
     provider: str = "gemini",
     base_url: str | None = None,
     overlay_video_path: str | Path | None = None,
+    diagnostics_out: Optional[dict[str, Any]] = None,
 ) -> RawMatchEvents:
-    """Refine tracking heuristics via configured VLM (Gemini Video OR NVIDIA NIM / OpenRouter / Groq / Ollama Keyframes).
+    """Refine tracking heuristics via configured VLM with resilient multi-model & multi-provider fallback.
 
     Falls back gracefully to `heuristic_events` whenever `use_vlm` is False,
     the video path is missing/unreadable, no AI key is available, or VLM calls fail.
     """
+    global LAST_VLM_DIAGNOSTICS
+    t_start = time.perf_counter()
+    diag: dict[str, Any] = {
+        "enabled": bool(use_vlm),
+        "attempted_models": [],
+        "succeeded_model": None,
+        "provider_used": None,
+        "errors": [],
+        "changed_fields": [],
+        "latency_ms": 0.0,
+    }
+
+    def _finalize(res: RawMatchEvents) -> RawMatchEvents:
+        diag["latency_ms"] = round((time.perf_counter() - t_start) * 1000.0, 1)
+        LAST_VLM_DIAGNOSTICS = dict(diag)
+        if diagnostics_out is not None:
+            diagnostics_out.clear()
+            diagnostics_out.update(diag)
+        return res
+
     if not use_vlm:
-        return heuristic_events
+        return _finalize(heuristic_events)
 
     is_ollama = bool(base_url and ("11434" in base_url or "ollama" in base_url.lower()))
     resolved_key = api_key or os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY") or ("ollama" if is_ollama else None)
     if not resolved_key:
+        diag["errors"].append("no_api_key")
         warnings.warn(
             "No AI API key configured for VLM enrichment; falling back to heuristic tracking events.",
             RuntimeWarning,
             stacklevel=2,
         )
-        return heuristic_events
+        return _finalize(heuristic_events)
 
     # Prefer annotated overlay video (contains green TARGET #ID box & cyan ball) if readable
     chosen_video: Optional[Path] = None
@@ -357,16 +424,18 @@ def enrich_events_with_vlm(
         chosen_video = Path(video_path)
 
     if chosen_video is None:
+        diag["errors"].append("video_not_found")
         warnings.warn(
             f"Source video not found ({video_path}); falling back to heuristic tracking events.",
             RuntimeWarning,
             stacklevel=2,
         )
-        return heuristic_events
+        return _finalize(heuristic_events)
 
     if not windows:
+        diag["errors"].append("no_windows")
         logger.info("No ball-proximity windows detected; skipping VLM enrichment.")
-        return heuristic_events
+        return _finalize(heuristic_events)
 
     # Path A: Native MP4 Subclip VLM for Google Gemini (skip raw MP4 for Gemma open models, which take keyframes!)
     is_gemma_model = "gemma-" in (model_name or "").lower()
@@ -378,6 +447,7 @@ def enrich_events_with_vlm(
             with tempfile.TemporaryDirectory(prefix="scouting_vlm_") as tmp_dir:
                 subclips = _extract_subclips_ffmpeg(chosen_video, windows, Path(tmp_dir))
                 if subclips:
+                    diag["attempted_models"].append(f"gemini_video:{model_name}")
                     client = genai.Client(
                         api_key=resolved_key,
                         http_options=types.HttpOptions(timeout=45_000, retry_options=types.HttpRetryOptions(attempts=1)),
@@ -412,11 +482,16 @@ def enrich_events_with_vlm(
                         refined = RawMatchEvents.model_validate(parsed_obj)
                     else:
                         refined = _parse_raw_events_json(getattr(resp, "text", None) or "")
-                    return _clamp_refined_events(refined, heuristic_events)
+                    clamped = _clamp_refined_events(refined, heuristic_events)
+                    diag["succeeded_model"] = model_name
+                    diag["provider_used"] = "gemini_video"
+                    diag["changed_fields"] = _diff_changed_fields(heuristic_events, clamped)
+                    return _finalize(clamped)
         except Exception as exc:
+            diag["errors"].append(f"gemini_video:{model_name}: {str(exc)[:140]}")
             logger.warning("Gemini native video VLM failed (%s); trying LiteLLM keyframe VLM.", str(exc)[:180])
 
-    # Path B: Unified LiteLLM Keyframe Multimodal VLM (NVIDIA NIM, OpenRouter, Groq, Ollama, OpenAI, or Gemini fallback)
+    # Path B: Unified LiteLLM Keyframe Multimodal VLM (primary provider -> secondary env providers)
     try:
         refined_lm = _enrich_via_litellm_keyframes(
             heuristic_events=heuristic_events,
@@ -427,35 +502,52 @@ def enrich_events_with_vlm(
             api_key=resolved_key,
             base_url=base_url,
             model_name=model_name,
+            diagnostics=diag,
         )
         if refined_lm is not None:
-            return refined_lm
-        # Optional non-NVIDIA fallback when e.g. NVIDIA image-safety returns 503 and a Gemini key exists in env
+            return _finalize(refined_lm)
+
+        # Build ordered secondary providers ONLY when keys/services actually exist
+        fallback_providers: list[tuple[str, str, Optional[str], str]] = []
         env_gem = os.environ.get("GEMINI_API_KEY") or os.environ.get("GOOGLE_API_KEY")
         if provider != "gemini" and env_gem:
+            fallback_providers.append(("gemini", env_gem, None, "gemini-2.5-flash"))
+        env_or = os.environ.get("OPENROUTER_API_KEY")
+        if env_or and "openrouter.ai" not in (base_url or "").lower():
+            fallback_providers.append(("openai_compatible", env_or, "https://openrouter.ai/api/v1", "google/gemini-2.0-flash-exp:free"))
+            fallback_providers.append(("openai_compatible", env_or, "https://openrouter.ai/api/v1", "qwen/qwen2.5-vl-72b-instruct:free"))
+        env_groq = os.environ.get("GROQ_API_KEY")
+        if env_groq and "groq.com" not in (base_url or "").lower():
+            fallback_providers.append(("openai_compatible", env_groq, "https://api.groq.com/openai/v1", "meta-llama/llama-4-scout-17b-16e-instruct"))
+        if not is_ollama and _probe_local_ollama():
+            fallback_providers.append(("openai_compatible", "ollama", "http://127.0.0.1:11434/v1", "llava:latest"))
+
+        for fb_prov, fb_key, fb_base, fb_model in fallback_providers:
             refined_fb = _enrich_via_litellm_keyframes(
                 heuristic_events=heuristic_events,
                 windows=windows,
                 metadata=metadata,
                 source_video=chosen_video,
-                provider="gemini",
-                api_key=env_gem,
-                base_url=None,
-                model_name="gemini-2.5-flash",
+                provider=fb_prov,
+                api_key=fb_key,
+                base_url=fb_base,
+                model_name=fb_model,
+                diagnostics=diag,
             )
             if refined_fb is not None:
-                return refined_fb
+                return _finalize(refined_fb)
     except Exception as exc:
+        diag["errors"].append(str(exc)[:140])
         warnings.warn(
             f"VLM enrichment failed ({exc}); falling back to heuristic tracking events.",
             RuntimeWarning,
             stacklevel=2,
         )
-        return heuristic_events
+        return _finalize(heuristic_events)
 
     warnings.warn(
         "VLM enrichment returned no usable structured response; falling back to heuristic tracking events.",
         RuntimeWarning,
         stacklevel=2,
     )
-    return heuristic_events
+    return _finalize(heuristic_events)

@@ -12,7 +12,7 @@ from typing import Any, Literal
 
 HardwareProfileMode = Literal["auto", "low", "medium", "high"]
 ResolvedTier = Literal["low", "medium", "high"]
-DetectorKind = Literal["rfdetr", "yolo"]
+DetectorKind = Literal["rfdetr", "yolo", "rfdetr_soccernet"]
 
 
 @dataclass(frozen=True)
@@ -196,10 +196,14 @@ def compute_cv_plan(mode: HardwareProfileMode, hw: dict[str, Any]) -> CVExecutio
         crf = 20
         threads = max(4, min(12, cores - 2))
 
-    # Guard against low free RAM or low free SSD by trimming chunk length first (preserving 1080p/720p quality)
-    if ram_avail < 4.0:
+    # Guard against low free RAM by trimming chunk duration FIRST while preserving native 1080p
+    # (critical for 1:1 Native ROI ball tracking: 10s @ 25fps 1080p = ~1.55 GB RAM).
+    # Only downscale working width when free RAM is critically low (< 1.8 GB).
+    if ram_avail < 1.8:
         work_w = min(work_w, 1280)
-        chunk_s = min(chunk_s, 15.0)
+        chunk_s = min(chunk_s, 10.0)
+    elif ram_avail < 4.0:
+        chunk_s = min(chunk_s, 10.0)
     if ssd_free < 4.0:
         overlay_w = min(overlay_w, 960)
         crf = max(crf, 26)

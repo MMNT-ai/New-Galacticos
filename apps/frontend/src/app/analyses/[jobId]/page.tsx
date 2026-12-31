@@ -16,7 +16,7 @@ import {
   Sparkles,
   UserCheck,
 } from "lucide-react";
-import { assetUrl, getVideoJob, getVideoReport, selectTrackAndRun } from "@/lib/api";
+import { assetUrl, cancelVideoJob, getVideoJob, getVideoReport, selectTrackAndRun } from "@/lib/api";
 import type { VideoJobStatus, VideoReportResponse } from "@/types/scouting";
 import { PitchHeatmap } from "@/components/PitchHeatmap";
 import { NewGalacticosReport } from "@/components/NewGalacticosReport";
@@ -83,16 +83,38 @@ export default function VideoJobPage() {
     }
   }
 
+  async function handleCancel() {
+    if (!jobId) return;
+    setError(null);
+    try {
+      const next = await cancelVideoJob(jobId);
+      setJob(next);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to cancel job.");
+    }
+  }
+
   return (
     <div className="space-y-6 pb-20">
-      <div className="no-print flex items-center justify-between gap-4">
+      <div className="no-print flex flex-wrap items-center justify-between gap-4">
         <Link href="/analyze" className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--muted)] hover:text-[var(--lime)]">
           <ArrowLeft className="h-3.5 w-3.5" /> Back to CV Video Studio
         </Link>
         {job && (
-          <span className="rounded-full bg-[rgba(200,255,77,0.12)] px-3 py-1 text-[11px] font-bold uppercase text-[var(--lime)]">
-            Job #{job.job_id} · {job.status.replace(/_/g, " ")}
-          </span>
+          <div className="flex items-center gap-2">
+            {(job.status === "queued" || job.status === "preparing_preview" || job.status === "running" || job.status === "awaiting_track_selection") && (
+              <button
+                type="button"
+                onClick={handleCancel}
+                className="rounded-full border border-[var(--pink)] px-3 py-1 text-[11px] font-bold uppercase text-[var(--pink)] transition hover:bg-[rgba(255,107,147,0.12)]"
+              >
+                Cancel Job
+              </button>
+            )}
+            <span className="rounded-full bg-[rgba(200,255,77,0.12)] px-3 py-1 text-[11px] font-bold uppercase text-[var(--lime)]">
+              Job #{job.job_id} · {job.status.replace(/_/g, " ")}
+            </span>
+          </div>
         )}
       </div>
 
@@ -462,6 +484,105 @@ export default function VideoJobPage() {
                           </div>
                         );
                       })}
+                    </div>
+                  </div>
+                </section>
+              )}
+
+              {report.tactical_summary && (report.tactical_summary.pass_network_url || (report.tactical_summary.all_players_stats && report.tactical_summary.all_players_stats.length > 0)) && (
+                <section className="ng-panel p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-display flex items-center gap-2 text-base font-bold text-[var(--ink)]">
+                      <Activity className="h-4 w-4 text-[var(--cyan)]" /> Pass Network, Expected Threat (xT) &amp; All-22 Match Telemetry
+                    </h2>
+                    {report.tactical_summary.pass_network_url && (
+                      <a
+                        href={assetUrl(report.tactical_summary.pass_network_url)}
+                        download={`pass_network_${job.job_id}.png`}
+                        className="rounded-full border border-[var(--line)] bg-[var(--panel-2)] px-3 py-1 text-[10.5px] font-bold text-[var(--cyan)] transition hover:border-[var(--cyan)]"
+                      >
+                        Download Pass Network PNG
+                      </a>
+                    )}
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 text-xs tabular-nums">
+                    <div className="ng-panel-sm px-3 py-2">
+                      <span className="block text-[10px] text-[var(--faint)]">Home xT Generated</span>
+                      <strong className="text-sm text-[var(--cyan)]">
+                        {report.tactical_summary.home_xt != null ? `+${report.tactical_summary.home_xt.toFixed(3)}` : "0.000"}
+                      </strong>
+                    </div>
+                    <div className="ng-panel-sm px-3 py-2">
+                      <span className="block text-[10px] text-[var(--faint)]">Away xT Generated</span>
+                      <strong className="text-sm text-[var(--pink)]">
+                        {report.tactical_summary.away_xt != null ? `+${report.tactical_summary.away_xt.toFixed(3)}` : "0.000"}
+                      </strong>
+                    </div>
+                    <div className="ng-panel-sm px-3 py-2">
+                      <span className="block text-[10px] text-[var(--faint)]">Progressive Passes</span>
+                      <strong className="text-sm text-[var(--lime)]">{report.tactical_summary.progressive_passes_total ?? 0}</strong>
+                    </div>
+                    <div className="ng-panel-sm px-3 py-2">
+                      <span className="block text-[10px] text-[var(--faint)]">Progressive Carries</span>
+                      <strong className="text-sm text-[var(--ink)]">{report.tactical_summary.progressive_carries_total ?? 0}</strong>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 gap-4 lg:grid-cols-12">
+                    {report.tactical_summary.pass_network_url && (
+                      <div className="lg:col-span-6">
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={assetUrl(report.tactical_summary.pass_network_url)}
+                          alt="Pass network and Expected Threat map"
+                          className="w-full rounded-xl border border-[var(--line)] bg-[#0b1318]"
+                        />
+                      </div>
+                    )}
+                    <div className={`${report.tactical_summary.pass_network_url ? "lg:col-span-6" : "lg:col-span-12"} overflow-x-auto max-h-[460px] overflow-y-auto rounded-xl border border-[var(--line)]`}>
+                      <table className="w-full text-left text-[11px] tabular-nums">
+                        <thead className="sticky top-0 bg-[var(--panel-2)] text-[10px] uppercase text-[var(--faint)]">
+                          <tr>
+                            <th className="px-2.5 py-2">Player</th>
+                            <th className="px-2 py-2">Team</th>
+                            <th className="px-2 py-2">Dist (m)</th>
+                            <th className="px-2 py-2">Top km/h</th>
+                            <th className="px-2 py-2">Sprints</th>
+                            <th className="px-2 py-2">Touches</th>
+                            <th className="px-2 py-2">Pass</th>
+                            <th className="px-2 py-2">Prog P</th>
+                            <th className="px-2 py-2">Carries</th>
+                            <th className="px-2.5 py-2 text-right">xT</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {(report.tactical_summary.all_players_stats ?? []).slice(0, 22).map((pl) => (
+                            <tr
+                              key={pl.track_id}
+                              className={`border-t border-[var(--line)] ${
+                                pl.is_target ? "bg-[rgba(200,255,77,0.10)] font-bold text-[var(--lime)]" : "text-[var(--ink)]"
+                              }`}
+                            >
+                              <td className="px-2.5 py-1.5 whitespace-nowrap">
+                                {pl.jersey_number != null ? `#${pl.jersey_number}` : `ID ${pl.track_id}`}
+                                {pl.is_target ? " ★" : ""}
+                              </td>
+                              <td className="px-2 py-1.5 uppercase text-[10px]">
+                                <span className={pl.team === "home" ? "text-[var(--cyan)]" : "text-[var(--pink)]"}>{pl.team}</span>
+                              </td>
+                              <td className="px-2 py-1.5">{pl.distance_m.toFixed(1)}</td>
+                              <td className="px-2 py-1.5">{pl.top_speed_kmh.toFixed(1)}</td>
+                              <td className="px-2 py-1.5">{pl.sprints}</td>
+                              <td className="px-2 py-1.5">{pl.touches}</td>
+                              <td className="px-2 py-1.5">{pl.passes_completed}</td>
+                              <td className="px-2 py-1.5">{pl.progressive_passes}</td>
+                              <td className="px-2 py-1.5">{pl.carries}</td>
+                              <td className="px-2.5 py-1.5 text-right">{pl.xt_generated >= 0 ? `+${pl.xt_generated.toFixed(3)}` : pl.xt_generated.toFixed(3)}</td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
                     </div>
                   </div>
                 </section>

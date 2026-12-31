@@ -455,3 +455,299 @@ def test_spline_strict_bounds_and_tactical_2d_single_source() -> None:
     # tactical_2d.py must NOT contain a hidden 1.25s ball bridge
     t2d_src = Path(__file__).resolve().parents[3] / "modules/cv/step_05_chunked_video_orchestration/cv/tactical_2d.py"
     assert "gap_s <= 1.25" not in t2d_src.read_text(encoding="utf-8")
+
+
+def test_hardware_profile_preserves_1080p_on_moderate_low_ram() -> None:
+    """Between 1.8 GB and 4.0 GB free RAM, trim chunk duration to 10s instead of downscaling away 1080p balls."""
+    from modules.cv.services.hardware_profile import compute_cv_plan
+
+    base_hw = {
+        "gpu": {"cuda_available": True, "device_name": "RTX 3050", "vram_total_gb": 6.0},
+        "ram": {"total_gb": 16.0, "available_gb": 2.5},
+        "cpu": {"logical_cores": 12},
+        "ssd": {"free_gb": 6.0},
+    }
+    plan_mod = compute_cv_plan("high", base_hw)
+    assert plan_mod.work_max_width == 1920
+    assert plan_mod.chunk_duration_sec == 10.0
+
+    crit_hw = {**base_hw, "ram": {"total_gb": 16.0, "available_gb": 1.4}}
+    plan_crit = compute_cv_plan("high", crit_hw)
+    assert plan_crit.work_max_width == 1280
+    assert plan_crit.chunk_duration_sec == 10.0
+
+
+def test_gk_anchored_attack_direction_resists_high_press() -> None:
+    """Even if home outfielders press high into +X, home GK at x=-46m locks home attack direction to +1."""
+    from modules.cv.services.tactical_analytics import infer_attack_directions_robust
+
+    rows = []
+    # Home outfielders pushed into opponent half (+10..+25m)
+    for f in range(15):
+        for tid in range(2, 6):
+            rows.append((f, tid, 18.0, float(tid), "person"))
+        # Home GK anchored near own goal (-46m, 0m)
+        rows.append((f, 1, -46.0, 0.0, "goalkeeper"))
+        # Away outfielders near (+10m)
+        for tid in range(12, 16):
+            rows.append((f, tid, 8.0, float(tid - 10), "person"))
+    df = pd.DataFrame(rows, columns=["frame", "track_id", "x", "y", "cls"])
+    tmap = {1: "home", 2: "home", 3: "home", 4: "home", 5: "home", 12: "away", 13: "away", 14: "away", 15: "away"}
+    dirs = infer_attack_directions_robust(df, tmap)
+    assert dirs["home"] == 1
+    assert dirs["away"] == -1
+
+
+def test_tactical_analytics_xt_progressive_and_pass_network_png(tmp_path) -> None:
+    """Compute Karun Singh xT, progressive passes/carries, All-22 stats, and render non-empty Pass Network PNG."""
+    from modules.cv.services.tactical_analytics import (
+        compute_action_xt,
+        compute_tactical_analytics,
+        is_progressive_action,
+        render_pass_network_png,
+    )
+
+    assert compute_action_xt((0.0, 0.0), (42.0, 0.0), attack_dir=1) > 0.05
+    assert is_progressive_action((20.0, 5.0), (38.0, 2.0), attack_dir=1, action_type="pass") is True
+    assert is_progressive_action((-10.0, 0.0), (-8.0, 2.0), attack_dir=1, action_type="carry") is False
+
+    rows = []
+    owner_by_f = {}
+    for f in range(40):
+        rows.append((f, 1, 10.0 + f * 0.08, -5.0, "person"))
+        rows.append((f, 2, 26.0, 4.0, "person"))
+        rows.append((f, 3, 40.0, 2.0, "person"))
+        rows.append((f, 10, 32.0, -8.0, "person"))
+        if f < 15:
+            owner_by_f[f] = (1, "home")
+        elif f < 28:
+            owner_by_f[f] = (2, "home")
+        else:
+            owner_by_f[f] = (3, "home")
+    pitch_df = pd.DataFrame(rows, columns=["frame", "track_id", "x", "y", "cls"])
+    chains = [
+        {
+            "chain_id": 1,
+            "team": "home",
+            "start_frame": 0,
+            "end_frame": 39,
+            "passes_count": 2,
+            "segments": [
+                {"type": "pass", "from_tid": 1, "to_tid": 2, "from_xy_m": [11.0, -5.0], "to_xy_m": [26.0, 4.0], "length_m": 17.5},
+                {"type": "pass", "from_tid": 2, "to_tid": 3, "from_xy_m": [26.0, 4.0], "to_xy_m": [40.0, 2.0], "length_m": 14.1},
+            ],
+        }
+    ]
+    tmap = {1: "home", 2: "home", 3: "home", 10: "away"}
+    analytics = compute_tactical_analytics(
+        pitch_df=pitch_df,
+        pass_chains=chains,
+        owner_by_f=owner_by_f,
+        team_map=tmap,
+        target_tid=1,
+        fps=25.0,
+        eff_fps=25.0,
+        jersey_map={1: 8, 2: 10, 3: 9},
+    )
+    assert analytics["home_xt"] > 0.05
+    assert analytics["progressive_passes_total"] >= 1
+    assert len(analytics["all_players_stats"]) == 4
+    assert len(analytics["pass_network_edges"]) == 2
+    assert analytics["all_players_stats"][0]["jersey_number"] == 8
+
+    out_png = tmp_path / "pass_network.png"
+    ok = render_pass_network_png(analytics=analytics, out_png=out_png, player_name="Test Midfielder")
+    assert ok is True
+    assert out_png.is_file() and out_png.stat().st_size > 10_000
+
+
+def test_jersey_ocr_parsing_and_team_dedup() -> None:
+    """Validate 1..99 jersey JSON parsing and per-team duplicate suppression."""
+    from modules.cv.services.reid import JerseyNumberReader, parse_jersey_json
+
+    raw = '```json\n{"1": 10, "2": "7", "3": 150, "4": null, "5": "#23", "99": 8}\n```'
+    parsed = parse_jersey_json(raw, valid_tids={1, 2, 3, 4, 5})
+    assert parsed == {1: 10, 2: 7, 5: 23}
+
+    # Same jersey #10 reported for two home players -> sharper crop wins!
+    dedup = JerseyNumberReader._deduplicate_per_team(
+        {1: 10, 2: 10, 3: 10},
+        {1: "home", 2: "home", 3: "away"},
+        {1: 12.0, 2: 45.0, 3: 20.0},
+    )
+    assert dedup == {2: 10, 3: 10}
+
+
+def test_cancel_job_sets_cancelled_status(tmp_path) -> None:
+    """VideoJobManager.cancel_job transitions queued/awaiting jobs cleanly to 'cancelled'."""
+    from unittest.mock import MagicMock
+    from backend.app.schemas.api import VideoJobStatus
+    from modules.cv.step_05_chunked_video_orchestration.cv_worker import VideoJobManager
+
+    mgr = VideoJobManager(ml_service=MagicMock(), jobs_dir=tmp_path)
+    jdir = mgr._job_dir("abc123")
+    jdir.mkdir(parents=True, exist_ok=True)
+    st = VideoJobStatus(
+        job_id="abc123",
+        status="awaiting_track_selection",
+        current_stage="target_track_selection",
+        stage_index=3,
+        total_stages=14,
+        progress_percent=30.0,
+        message="waiting",
+        created_at_utc="2026-12-31T00:00:00Z",
+        updated_at_utc="2026-12-31T00:00:00Z",
+        player_name="Test",
+        position_group="MID",
+        video_filename="clip.mp4",
+    )
+    mgr._save_job(jdir, st, {})
+    after = mgr.cancel_job("abc123")
+    assert after.status == "cancelled"
+    assert mgr._get_cancel_event("abc123").is_set() is True
+
+
+def test_vlm_enricher_does_not_abort_all_nim_models_on_first_503(tmp_path, monkeypatch) -> None:
+    """If model #1 on NVIDIA NIM returns 503 content safety screening, fallback MUST try model #2."""
+    import sys, types
+    from scouting_features.contracts import BallProximityWindow, PlayerMetadataInput, RawMatchEvents
+    from scouting_features import vlm_enricher
+
+    # Dummy source file + mocked keyframes extractor
+    src = tmp_path / "clip.mp4"
+    src.write_bytes(b"0" * 2048)
+    monkeypatch.setattr(vlm_enricher, "_extract_window_keyframes_b64", lambda *a, **kw: [(1.0, "data:image/jpeg;base64,AA==")])
+
+    calls: list[str] = []
+
+    def _fake_completion(**kwargs):
+        m = kwargs["model"]
+        calls.append(m)
+        if len(calls) == 1:
+            raise RuntimeError("503 content safety screening is temporarily unavailable")
+        msg = types.SimpleNamespace(
+            content=RawMatchEvents(minutes_played=0.5, passes_total=3, passes_key=1).model_dump_json()
+        )
+        return types.SimpleNamespace(choices=[types.SimpleNamespace(message=msg)])
+
+    fake_litellm = types.SimpleNamespace(drop_params=False, suppress_debug_info=False, completion=_fake_completion)
+    monkeypatch.setitem(sys.modules, "litellm", fake_litellm)
+
+    base = RawMatchEvents(minutes_played=0.5, passes_total=0)
+    wins = [BallProximityWindow(start_sec=0.0, end_sec=3.0, min_distance_m=0.8, trigger_frame=10)]
+    meta = PlayerMetadataInput(player_name="Test", track_id=1, position_group="MID", age_exact=22.0, height_cm=180.0, weight_kg=74.0, league_power_rating=85.0)
+    diag: dict = {}
+    out = vlm_enricher.enrich_events_with_vlm(
+        base, wins, meta, src,
+        use_vlm=True,
+        api_key="test-key",
+        model_name="nvidia/nemotron-3.5-super-vl-120b-a12b",
+        provider="openai_compatible",
+        base_url="https://integrate.api.nvidia.com/v1",
+        diagnostics_out=diag,
+    )
+    assert len(calls) >= 2
+    assert out.passes_total == 3
+    assert diag["succeeded_model"] is not None
+    assert "passes_total" in diag["changed_fields"]
+
+
+def test_goal_net_3d_static_zone_guard() -> None:
+    """Verify `_is_goal_net_3d_zone` detects goal-mouth stanchions (`|x_m|>=50.5, |y_m|<=5.5`)."""
+    from modules.cv.services.native_ball_tracker import _is_goal_net_3d_zone
+
+    H_id = np.eye(3, dtype=np.float64)
+    assert _is_goal_net_3d_zone(51.5, 0.5, H_id) is True
+    assert _is_goal_net_3d_zone(-52.0, -3.2, H_id) is True
+    assert _is_goal_net_3d_zone(10.0, 2.0, H_id) is False
+    assert _is_goal_net_3d_zone(51.5, 25.0, H_id) is False  # near corner flag, NOT goal net
+
+
+def test_consolidate_pitch_tracks_merges_fragments_not_covisible() -> None:
+    """Sequential non-overlapping same-team fragments merge; co-visible or jersey-conflicting tracks do NOT."""
+    from modules.cv.services.tactical_analytics import consolidate_pitch_tracks
+
+    rows = []
+    # Track 2: frames 0..19 moving to (5.0, 2.0)
+    for f in range(20):
+        rows.append((f, 2, 1.0 + f * 0.2, 2.0, "person"))
+    # Track 8: sequential fragment frames 25..44 starting at (6.0, 2.2) -> MUST merge into 2!
+    for f in range(25, 45):
+        rows.append((f, 8, 6.0 + (f - 25) * 0.1, 2.2, "person"))
+    # Track 9: co-visible with track 2 (frames 10..30) -> MUST NOT merge!
+    for f in range(10, 31):
+        rows.append((f, 9, 5.5, 2.0, "person"))
+    # Track 11: sequential after 8 (frames 50..65) near (8.0, 2.2), but conflicting jersey #14 vs #7 -> MUST NOT merge!
+    for f in range(50, 66):
+        rows.append((f, 11, 8.0, 2.2, "person"))
+
+    df = pd.DataFrame(rows, columns=["frame", "track_id", "x", "y", "cls"])
+    tmap = {2: "home", 8: "home", 9: "home", 11: "home"}
+    out_df, remap = consolidate_pitch_tracks(df, tmap, target_tid=1, fps=25.0, jersey_map={2: 7, 9: 9, 11: 14})
+    assert remap[8] == 2
+    assert remap[9] == 9
+    assert remap[11] == 11
+    assert set(out_df["track_id"].unique()) == {2, 9, 11}
+
+
+def test_tactical_analytics_excludes_sideline_tracks_and_caps_per_team() -> None:
+    """Sideline coaches/subs (|y| > 33.0m) are dropped and each team is capped cleanly at <= 12 players."""
+    from modules.cv.services.tactical_analytics import compute_tactical_analytics
+
+    rows = []
+    tmap: dict[int, str] = {}
+    # 15 valid home outfield players inside pitch + 1 touchline coach at y=-33.6m
+    for idx in range(15):
+        tid = 1 + idx
+        tmap[tid] = "home"
+        for f in range(30):
+            rows.append((f, tid, -20.0 + idx * 2.5, -10.0 + (idx % 5) * 4.0, "person"))
+    tmap[99] = "home"
+    for f in range(30):
+        rows.append((f, 99, 0.0, -33.6, "person"))  # sideline coach/sub!
+
+    df = pd.DataFrame(rows, columns=["frame", "track_id", "x", "y", "cls"])
+    res = compute_tactical_analytics(
+        pitch_df=df,
+        pass_chains=[],
+        owner_by_f={},
+        team_map=tmap,
+        target_tid=1,
+        fps=25.0,
+        eff_fps=25.0,
+    )
+    tids = {int(p["track_id"]) for p in res["all_players_stats"]}
+    assert 99 not in tids
+    assert 1 in tids
+    assert len(res["all_players_stats"]) == 12
+
+
+def test_corner_homography_speed_spike_suppressed_while_real_sprint_kept() -> None:
+    """Single-frame 18 m/s homography jitter is suppressed; sustained ~8.5 m/s (~30.6 km/h) sprint is preserved."""
+    from modules.cv.services.tactical_analytics import _compute_single_track_physical
+
+    # 1) Short jittery track (<20 obs frames) returns 0.0 km/h
+    short_rows = [(f, 1, float(f) * 0.6, 0.0, "person") for f in range(12)]
+    _, spd_short, _ = _compute_single_track_physical(
+        pd.DataFrame(short_rows, columns=["frame", "track_id", "x", "y", "cls"]), fps=25.0, eff_fps=25.0
+    )
+    assert spd_short == 0.0
+
+    # 2) Jogging track (2 m/s) with a single-frame corner teleport spike (+1.5m in 1f = 37.5 m/s)
+    spike_rows = []
+    for f in range(40):
+        x = f * 0.08 + (1.5 if f == 20 else 0.0)
+        spike_rows.append((f, 1, x, 0.0, "person"))
+    _, spd_spike, _ = _compute_single_track_physical(
+        pd.DataFrame(spike_rows, columns=["frame", "track_id", "x", "y", "cls"]), fps=25.0, eff_fps=25.0
+    )
+    assert spd_spike < 15.0
+
+    # 3) Genuine sustained sprint (~8.5 m/s = 30.6 km/h for 40 frames = 1.6s)
+    sprint_rows = [(f, 1, f * (8.5 / 25.0), 0.0, "person") for f in range(40)]
+    _, spd_sprint, sp_cnt = _compute_single_track_physical(
+        pd.DataFrame(sprint_rows, columns=["frame", "track_id", "x", "y", "cls"]), fps=25.0, eff_fps=25.0
+    )
+    assert 27.0 <= spd_sprint <= 33.5
+    assert sp_cnt >= 1
+

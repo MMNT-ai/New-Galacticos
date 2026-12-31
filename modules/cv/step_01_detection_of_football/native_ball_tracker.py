@@ -38,6 +38,34 @@ logger = logging.getLogger(__name__)
 
 DET_COLUMNS = ["frame", "x1", "y1", "x2", "y2", "confidence", "cls"]
 
+_ULTRALYTICS_USE_QUANTIZE: Optional[bool] = None
+
+
+def _yolo_fp16_kwarg(use_half: bool) -> dict[str, Any]:
+    """Return `quantize=16` on Ultralytics 8.4+ (avoids `half` deprecation spam) or `half=True` on older versions."""
+    if not use_half:
+        return {}
+    global _ULTRALYTICS_USE_QUANTIZE
+    if _ULTRALYTICS_USE_QUANTIZE is None:
+        try:
+            from ultralytics.cfg import DEFAULT_CFG_DICT
+
+            _ULTRALYTICS_USE_QUANTIZE = "quantize" in DEFAULT_CFG_DICT and "half" not in DEFAULT_CFG_DICT
+        except Exception:
+            _ULTRALYTICS_USE_QUANTIZE = False
+    return {"quantize": 16} if _ULTRALYTICS_USE_QUANTIZE else {"half": True}
+
+
+def _is_goal_net_3d_zone(cx: float, cy: float, H: Optional[np.ndarray]) -> bool:
+    """Return True if pixel `(cx, cy)` projects into the 3D goal-mouth/net zone (`|x_m|>=50.5m, |y_m|<=5.5m`)."""
+    if H is None or H.shape != (3, 3) or not np.isfinite(H).all():
+        return False
+    q = H @ np.array([cx, cy, 1.0], dtype=np.float64)
+    if not np.isfinite(q).all() or abs(q[2]) <= 1e-8:
+        return False
+    xm, ym = float(q[0] / q[2]), float(q[1] / q[2])
+    return abs(xm) >= 50.5 and abs(ym) <= 5.5
+
 
 def build_pitch_mask(bgr: np.ndarray, *, top_air_pad: int = 45, bot_pad: int = 8) -> np.ndarray:
     """Automatic playable-pitch mask via HSV sunlit+shadow green grass segmentation and convex hull."""
@@ -263,8 +291,8 @@ def _extract_yolo_ball_candidates(
         "conf": conf_min,
         "iou": 0.5,
         "device": device,
-        "half": use_half,
         "verbose": False,
+        **_yolo_fp16_kwarg(use_half),
     }
     if ball_class_id is not None:
         kwargs["classes"] = [ball_class_id]
@@ -591,7 +619,15 @@ class NativeRoiBallTracker:
                     n_roi_fast += 1
 
             # ---------------- STATIC-LOCK ESCAPE HEARTBEAT ----------------
-            if chosen is not None and self._static_streak >= 16 and ((self._static_streak - 16) % 12 == 0):
+            H_cur = None
+            if frame_homographies:
+                H_cur = frame_homographies.get(f_global)
+                if H_cur is None:
+                    H_cur = frame_homographies.get(f_local)
+            in_goal_net_zone = bool(chosen is not None and _is_goal_net_3d_zone(chosen[0], chosen[1], H_cur))
+            hb_start = 8 if in_goal_net_zone else 16
+            hb_step = 8 if in_goal_net_zone else 12
+            if chosen is not None and self._static_streak >= hb_start and ((self._static_streak - hb_start) % hb_step == 0):
                 cur_tiles = make_native_tiles(w, h, pitch_mask)
                 crops = [im[ty0:ty1, tx0:tx1] for (tx0, ty0, tx1, ty1) in cur_tiles]
                 origins = [(tx0, ty0) for (tx0, ty0, _, _) in cur_tiles]

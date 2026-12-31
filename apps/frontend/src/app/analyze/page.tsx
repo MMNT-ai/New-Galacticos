@@ -281,7 +281,7 @@ function AnalyzeContent() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* Live Detector Switch: RF-DETR Nano vs YOLO11n */}
+              {/* Live Detector Switch: RF-DETR Nano vs YOLO Football vs RF-DETR SoccerNet */}
               <div className="flex items-center rounded-full border border-[var(--line-2)] bg-[var(--panel-2)] p-1 text-xs font-bold">
                 <button
                   type="button"
@@ -306,6 +306,18 @@ function AnalyzeContent() {
                   }`}
                 >
                   YOLO (Football)
+                </button>
+                <button
+                  type="button"
+                  disabled={savingHw}
+                  onClick={() => pickDetector("rfdetr_soccernet")}
+                  className={`rounded-full px-3 py-1 transition ${
+                    hwStatus.detector_backend === "rfdetr_soccernet"
+                      ? "bg-[var(--violet)] text-white"
+                      : "text-[var(--muted)] hover:text-[var(--ink)]"
+                  }`}
+                >
+                  SoccerNet DETR
                 </button>
               </div>
 

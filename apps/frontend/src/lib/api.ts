@@ -345,6 +345,12 @@ export async function selectTrackAndRun(
   });
 }
 
+export async function cancelVideoJob(jobId: string): Promise<VideoJobStatus> {
+  return apiFetch<VideoJobStatus>(`/api/jobs/${jobId}/cancel`, {
+    method: "POST",
+  });
+}
+
 export async function getVideoReport(jobId: string): Promise<VideoReportResponse> {
   return apiFetch<VideoReportResponse>(`/api/jobs/${jobId}/report`);
 }

@@ -29,10 +29,13 @@ from modules.cv.services.hardware_profile import CVExecutionPlan, HardwareManage
 from backend.app.services.ml_service import MLScoutingService
 from modules.cv.services.pitch_calib import AutoPitchCalibrator, compute_chunk_metric_kinematics
 from modules.cv.services.reid import (
-    SigLIPAnchorEmbedder, TargetAnchorGallery, _sample_torso_lab, _select_best_reid_candidate,
+    JerseyNumberReader, SigLIPAnchorEmbedder, TargetAnchorGallery, _sample_torso_lab, _select_best_reid_candidate,
     _tracklet_summary, _zone_hsv_hist, estimate_pitch_cmc, extract_reid_descriptor,
     get_shared_siglip, merge_reid_ema, reid_similarity, seed_gallery_from_preview,
     stitch_and_verify_chunk_tracks, warp_bytetrack_state,
+)
+from modules.cv.services.tactical_analytics import (
+    compute_tactical_analytics, render_pass_network_png,
 )
 
 if str(settings.pitch_replay_dir / "src") not in sys.path:
@@ -59,7 +62,7 @@ from scouting_features.vlm_enricher import enrich_events_with_vlm  # noqa: E402
 from src.preprocessing import INPUT_COLS_41  # noqa: E402
 
 from .config import (
-    ALLOWED_VIDEO_EXTS, CHUNK_DURATION_SEC, LONG_VIDEO_THRESHOLD_SEC,
+    ALLOWED_VIDEO_EXTS, CHUNK_DURATION_SEC, LONG_VIDEO_THRESHOLD_SEC, JobCancelledError,
     _CV_IMPORT_ERROR, _GPU_LOCK, _HW_MANAGER, _adaptive_cv_params,
     _ensure_cv_available, _get_cv_plan, _optimal_vram_batch_size,
     get_active_detector_backend, sv,
@@ -70,6 +73,7 @@ from .events import (
     _extract_uncalibrated_chunk_events,
     _track_and_bridge_ball_chunk,
     aggregate_chunk_events,
+    extract_global_player_events,
     extract_pass_chains,
     interpolate_global_ball_spline,
 )
@@ -97,9 +101,12 @@ def generate_preview_for_job(
     job_dir: Path,
     job_id: str,
     progress_cb: Optional[Callable[[str, int, float | None, str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> tuple[list[TrackCandidate], list[str], Optional[str], dict[str, Any]]:
     """Run fast GPU preview pass (first <= 6s) and return Track IDs + visual crops matching chunk tracking config."""
     _ensure_cv_available()
+    if cancel_event is not None and cancel_event.is_set():
+        raise JobCancelledError("Cancelled before preview started.")
     fps, n_frames, width, height = validate_video_file(video_path)
     duration_sec = n_frames / fps
     preview_end_s = min(duration_sec, 6.0)
@@ -287,8 +294,11 @@ def run_full_video_analysis(
     calibration_path: Optional[Path],
     ml_service: MLScoutingService,
     progress_cb: Optional[Callable[[str, int, float | None, str], None]] = None,
+    cancel_event: Optional[threading.Event] = None,
 ) -> VideoReportResponse:
     """Execute full GPU tracking, optional pitch mapping, event extraction, 41-col bridge, and 3 ML models."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise JobCancelledError("Cancelled before full analysis started.")
     fps, n_frames, width, height = validate_video_file(video_path)
     duration_sec = n_frames / fps
 
@@ -324,10 +334,20 @@ def run_full_video_analysis(
             progress_cb("player_detection", 4, 25.0, "Running calibrated GPU RF-DETR detection + pitch homography...")
 
         with _GPU_LOCK:
-            det = _resolve_rfdetr_cls()(size="nano", resolution=768, device="auto", batch=1)
+            plan_cal = _get_cv_plan()
+            det_kind_cal = get_active_detector_backend()
+            det = create_detector(
+                det_kind_cal,
+                resolution=plan_cal.resolution,
+                batch=plan_cal.batch_size,
+                rfdetr_cls=_resolve_rfdetr_cls(),
+            )
             cfg = ExtractConfig(start_s=0.0, end_s=min(duration_sec, cal_obj.keyframes[-1].frame / fps + 3.0), device="auto", detector=det, mapper=KeyframeFlowMapper(cal_obj))
             clip = run_extract(video_path, clip_dir, cfg)
             det.release()
+
+        if cancel_event is not None and cancel_event.is_set():
+            raise JobCancelledError("Cancelled during calibrated analysis.")
 
         if progress_cb:
             progress_cb("event_extraction", 9, 65.0, "Extracting metric kinematics, events, and 2D pitch coordinates...")
@@ -339,6 +359,7 @@ def run_full_video_analysis(
         vlm_base = ai_rt.get("base_url")
         vlm_model = str(ai_rt.get("model") or settings.gemini_model_vlm)
         vlm_ready = bool(use_vlm and vlm_provider != "none" and (vlm_key or (vlm_base and "11434" in vlm_base)))
+        vlm_diag_cal: dict[str, Any] = {}
         raw_events = enrich_events_with_vlm(
             heuristic_events,
             windows,
@@ -349,6 +370,7 @@ def run_full_video_analysis(
             model_name=vlm_model,
             provider=("gemini" if vlm_provider == "none" else vlm_provider),
             base_url=vlm_base,
+            diagnostics_out=vlm_diag_cal,
         )
 
         # Extract 2D heatmap points for target track (centered -> standard 0..105 x 0..68)
@@ -414,12 +436,40 @@ def run_full_video_analysis(
                 for r in b_cal_rows.itertuples(index=False)
                 if np.isfinite(float(r.x)) and np.isfinite(float(r.y))
             }
+            cal_fps = min(fps, 25.0)
+            cal_chains, cal_owner_by_f = extract_pass_chains(
+                p_df_cal,
+                b_pitch_cal,
+                t_map_cal,
+                fps=cal_fps,
+                eff_fps=cal_fps,
+            )
+            cal_analytics = compute_tactical_analytics(
+                pitch_df=p_df_cal,
+                pass_chains=cal_chains,
+                owner_by_f=cal_owner_by_f,
+                team_map=t_map_cal,
+                target_tid=target_track_id,
+                fps=cal_fps,
+                eff_fps=cal_fps,
+                pitch_length=float(clip.meta.pitch_length),
+                pitch_width=float(clip.meta.pitch_width),
+            )
+            attack_map_cal = job_dir / "attack_map.png"
+            pass_net_cal = job_dir / "pass_network.png"
+            pass_net_cal_ok = render_pass_network_png(
+                analytics=cal_analytics,
+                out_png=pass_net_cal,
+                player_name=player_name,
+                pitch_length=float(clip.meta.pitch_length),
+                pitch_width=float(clip.meta.pitch_width),
+            )
             tact_dict = render_tactical_replay(
                 pitch_df=p_df_cal,
                 ball_pitch=b_pitch_cal,
                 team_map=t_map_cal,
                 target_tid=target_track_id,
-                fps=min(fps, 25.0),
+                fps=cal_fps,
                 out_2d_mp4=tactical_2d_out,
                 fallback_raw_2d=raw_tactical_2d,
                 broadcast_mp4=overlay_out if overlay_out.is_file() else None,
@@ -429,7 +479,22 @@ def run_full_video_analysis(
                 crf=20,
                 pitch_length=float(clip.meta.pitch_length),
                 pitch_width=float(clip.meta.pitch_width),
+                pass_chains=cal_chains,
+                owner_by_f=cal_owner_by_f,
+                out_attack_map_png=attack_map_cal,
             )
+            if tact_dict.get("attack_map_generated") and attack_map_cal.is_file():
+                tact_dict["attack_map_url"] = f"/api/jobs/{job_id}/assets/attack_map.png"
+            tact_dict["pass_network_generated"] = bool(pass_net_cal_ok)
+            if pass_net_cal_ok and pass_net_cal.is_file():
+                tact_dict["pass_network_url"] = f"/api/jobs/{job_id}/assets/pass_network.png"
+            tact_dict["home_xt"] = cal_analytics["home_xt"]
+            tact_dict["away_xt"] = cal_analytics["away_xt"]
+            tact_dict["progressive_passes_total"] = cal_analytics["progressive_passes_total"]
+            tact_dict["progressive_carries_total"] = cal_analytics["progressive_carries_total"]
+            tact_dict["all_players_stats"] = cal_analytics["all_players_stats"]
+            tact_dict["pass_network_edges"] = cal_analytics["pass_network_edges"]
+            tact_dict["pass_chains"] = cal_chains[:10]
             tactical_summary_obj = TacticalReplaySummary(**tact_dict)
 
         vlm_applied = bool(vlm_ready and windows and (raw_events is not heuristic_events))
@@ -521,6 +586,8 @@ def run_full_video_analysis(
         total_speed_samples = 0
         all_heatmap_pts: list[list[float]] = []
         all_pitch_dfs: list[pd.DataFrame] = []
+        all_tracks_dfs: list[pd.DataFrame] = []
+        jersey_reader = JerseyNumberReader(max_tracks=20, tile_size=96)
         all_ball_pitch: dict[int, tuple[float, float]] = {}
         all_ball_px_global: dict[int, tuple[float, float]] = {}
         all_ball_state_global: dict[int, str] = {}
@@ -535,6 +602,8 @@ def run_full_video_analysis(
                 det = create_detector(det_kind, resolution=det_res, batch=plan.batch_size, rfdetr_cls=_resolve_rfdetr_cls())
                 try:
                     for chunk_idx in range(n_chunks):
+                        if cancel_event is not None and cancel_event.is_set():
+                            raise JobCancelledError(f"Cancelled before chunk {chunk_idx + 1}/{n_chunks}.")
                         c_start = chunk_idx * chunk_sec
                         c_end = min(duration_sec, (chunk_idx + 1) * chunk_sec)
                         if (c_end - c_start) <= 0.15:
@@ -667,6 +736,10 @@ def run_full_video_analysis(
                                 eff_fps=eff_fps,
                                 frame_homographies=frame_homographies,
                                 max_gap_s=0.65,
+                            )
+                            jersey_reader.update_from_chunk(tracks_chunk, frame_img_map, frame_offset)
+                            all_tracks_dfs.append(
+                                tracks_chunk[["frame", "x1", "y1", "x2", "y2", "confidence", "cls", "track_id"]].copy()
                             )
 
                         kin_summary, pitch_df = compute_chunk_metric_kinematics(
@@ -834,26 +907,54 @@ def run_full_video_analysis(
         if not chunk_events_list:
             raise ValueError(f"Selected Track #{target_track_id} had zero visible observations across the video chunks.")
 
+        if cancel_event is not None and cancel_event.is_set():
+            raise JobCancelledError("Cancelled before global event aggregation.")
+
         if progress_cb:
-            progress_cb("event_extraction", 9, 80.0, f"Aggregating {len(chunk_events_list)} chunks & finalizing overlay video...")
+            progress_cb("event_extraction", 9, 80.0, f"Aggregating {len(chunk_events_list)} chunks & extracting global events...")
 
         raw_aggregated = aggregate_chunk_events(chunk_events_list)
-        (job_dir / "chunks_summary.json").write_text(
-            json.dumps(
-                {
-                    "chunk_duration_sec": plan.chunk_duration_sec,
-                    "n_chunks_total": n_chunks,
-                    "n_chunks_active": len(chunk_events_list),
-                    "stride": stride,
-                    "effective_fps": round(eff_fps, 2),
-                    "detection_resolution": det_res,
-                    "chunks": chunks_summary,
-                    "aggregated_raw_events": raw_aggregated.model_dump(),
-                },
-                indent=2,
-            ),
-            encoding="utf-8",
-        )
+        combined_pitch = pd.concat(all_pitch_dfs, ignore_index=True) if all_pitch_dfs else pd.DataFrame()
+        combined_tracks = pd.concat(all_tracks_dfs, ignore_index=True) if all_tracks_dfs else pd.DataFrame()
+        # Single-source-of-truth post-chunk spline (<= 0.50s, strict 52.8x34.2m bounds) + Pass-Chain Extraction
+        global_ball_m = interpolate_global_ball_spline(all_ball_pitch, all_broadcast_frames, fps=out_fps, max_gap_s=0.50)
+
+        # Global event extraction across stitched timeline (eliminates chunk-boundary event drops!)
+        if not combined_tracks.empty:
+            try:
+                glob_raw, glob_windows = extract_global_player_events(
+                    combined_tracks=combined_tracks,
+                    combined_pitch=combined_pitch,
+                    ball_px=all_ball_px_global,
+                    ball_m=global_ball_m,
+                    ball_state=all_ball_state_global,
+                    team_map=all_team_map,
+                    target_track_id=effective_tid,
+                    fps=out_fps,
+                    eff_fps=eff_fps,
+                    duration_sec=duration_sec,
+                )
+                if glob_raw is not None:
+                    raw_aggregated = raw_aggregated.model_copy(
+                        update={
+                            "passes_total": max(raw_aggregated.passes_total, glob_raw.passes_total),
+                            "passes_key": max(raw_aggregated.passes_key, glob_raw.passes_key),
+                            "shots_total": max(raw_aggregated.shots_total, glob_raw.shots_total),
+                            "shots_on": max(raw_aggregated.shots_on, glob_raw.shots_on),
+                            "team_shots": max(raw_aggregated.team_shots, glob_raw.team_shots),
+                            "team_passes": max(raw_aggregated.team_passes, glob_raw.team_passes),
+                            "dribbles_attempts": max(raw_aggregated.dribbles_attempts, glob_raw.dribbles_attempts),
+                            "dribbles_success": max(raw_aggregated.dribbles_success, glob_raw.dribbles_success),
+                            "tackles_total": max(raw_aggregated.tackles_total, glob_raw.tackles_total),
+                            "tackles_interceptions": max(raw_aggregated.tackles_interceptions, glob_raw.tackles_interceptions),
+                            "duels_total": max(raw_aggregated.duels_total, glob_raw.duels_total),
+                            "duels_won": max(raw_aggregated.duels_won, glob_raw.duels_won),
+                        }
+                    )
+                    if glob_windows:
+                        all_windows = glob_windows
+            except Exception as exc:
+                logger.warning("Global event extraction skipped (%s); using chunk aggregate.", exc)
 
         ai_rt = settings.get_ai_runtime()
         vlm_provider = str(ai_rt.get("provider") or "none")
@@ -862,6 +963,7 @@ def run_full_video_analysis(
         vlm_model = str(ai_rt.get("model") or settings.gemini_model_vlm)
         vlm_ready = bool(use_vlm and vlm_provider != "none" and (vlm_key or (vlm_base and "11434" in vlm_base)))
         vlm_overlay_src = overlay_out if (overlay_out.is_file() and overlay_out.stat().st_size > 1000) else raw_overlay
+        vlm_diag: dict[str, Any] = {}
         raw_events = enrich_events_with_vlm(
             raw_aggregated,
             all_windows[:12],
@@ -873,14 +975,51 @@ def run_full_video_analysis(
             provider=("gemini" if vlm_provider == "none" else vlm_provider),
             base_url=vlm_base,
             overlay_video_path=vlm_overlay_src,
+            diagnostics_out=vlm_diag,
+        )
+
+        # Single batched Jersey Number OCR contact-sheet pass (safe no-op if VLM unavailable)
+        jersey_res_numbers: dict[int, int] = {}
+        jersey_ocr_diag: dict[str, Any] = {"status": "skipped"}
+        try:
+            j_res = jersey_reader.read_numbers(
+                target_tid=effective_tid,
+                team_map=all_team_map,
+                out_sheet_path=job_dir / "jersey_sheet.jpg",
+                use_vlm=vlm_ready,
+                provider=("gemini" if vlm_provider == "none" else vlm_provider),
+                api_key=vlm_key,
+                base_url=vlm_base,
+                model_name=vlm_model,
+            )
+            jersey_res_numbers = j_res.numbers
+            jersey_ocr_diag = j_res.diagnostics
+        except Exception as exc:
+            jersey_ocr_diag = {"status": "error", "error": str(exc)[:140]}
+
+        (job_dir / "chunks_summary.json").write_text(
+            json.dumps(
+                {
+                    "chunk_duration_sec": plan.chunk_duration_sec,
+                    "n_chunks_total": n_chunks,
+                    "n_chunks_active": len(chunk_events_list),
+                    "stride": stride,
+                    "effective_fps": round(eff_fps, 2),
+                    "detection_resolution": det_res,
+                    "work_resolution": work_w,
+                    "chunks": chunks_summary,
+                    "aggregated_raw_events": raw_aggregated.model_dump(),
+                    "vlm_diagnostics": vlm_diag,
+                    "jersey_ocr_diagnostics": jersey_ocr_diag,
+                },
+                indent=2,
+            ),
+            encoding="utf-8",
         )
 
         if not (writer.direct_h264 and overlay_out.is_file() and overlay_out.stat().st_size > 1000):
             _transcode_h264(raw_overlay, overlay_out, crf=plan.overlay_crf)
 
-        # Single-source-of-truth post-chunk spline (<= 0.50s, strict 52.8x34.2m bounds) + Pass-Chain Extraction
-        combined_pitch = pd.concat(all_pitch_dfs, ignore_index=True) if all_pitch_dfs else pd.DataFrame()
-        global_ball_m = interpolate_global_ball_spline(all_ball_pitch, all_broadcast_frames, fps=out_fps, max_gap_s=0.50)
         # Back-project any spline-filled global pitch positions into broadcast pixel coords
         for gf_i, (xm_b, ym_b) in global_ball_m.items():
             if gf_i in all_ball_px_global:
@@ -1065,10 +1204,28 @@ def run_full_video_analysis(
                 f"auto-calibration coverage {cal_valid_pct:.1f}% below gate — metric speed/distance omitted (`N/A`)."
             )
         attack_map_out = job_dir / "attack_map.png"
+        pass_network_out = job_dir / "pass_network.png"
         if is_auto_calibrated and not combined_pitch.empty:
             try:
+                if cancel_event is not None and cancel_event.is_set():
+                    raise JobCancelledError("Cancelled before 2D tactical replay rendering.")
                 if progress_cb:
-                    progress_cb("tactical_2d_replay", 11, 88.0, "Rendering 2D Tactical Pitch Replay, Attack Map & Side-by-Side MP4...")
+                    progress_cb("tactical_2d_replay", 11, 88.0, "Rendering 2D Tactical Pitch Replay, Attack Map, Pass Network & xT...")
+                tact_analytics = compute_tactical_analytics(
+                    pitch_df=combined_pitch,
+                    pass_chains=pass_chains,
+                    owner_by_f=owner_by_f,
+                    team_map=all_team_map,
+                    target_tid=effective_tid,
+                    fps=out_fps,
+                    eff_fps=eff_fps,
+                    jersey_map=jersey_res_numbers,
+                )
+                pass_net_ok = render_pass_network_png(
+                    analytics=tact_analytics,
+                    out_png=pass_network_out,
+                    player_name=player_name,
+                )
                 tact_dict = render_tactical_replay(
                     pitch_df=combined_pitch,
                     ball_pitch=global_ball_m,
@@ -1090,8 +1247,19 @@ def run_full_video_analysis(
                 )
                 if tact_dict.get("attack_map_generated") and attack_map_out.is_file():
                     tact_dict["attack_map_url"] = f"/api/jobs/{job_id}/assets/attack_map.png"
+                tact_dict["pass_network_generated"] = bool(pass_net_ok)
+                if pass_net_ok and pass_network_out.is_file():
+                    tact_dict["pass_network_url"] = f"/api/jobs/{job_id}/assets/pass_network.png"
+                tact_dict["home_xt"] = tact_analytics["home_xt"]
+                tact_dict["away_xt"] = tact_analytics["away_xt"]
+                tact_dict["progressive_passes_total"] = tact_analytics["progressive_passes_total"]
+                tact_dict["progressive_carries_total"] = tact_analytics["progressive_carries_total"]
+                tact_dict["all_players_stats"] = tact_analytics["all_players_stats"]
+                tact_dict["pass_network_edges"] = tact_analytics["pass_network_edges"]
                 tact_dict["pass_chains"] = pass_chains[:10]
                 tactical_summary_obj = TacticalReplaySummary(**tact_dict)
+            except JobCancelledError:
+                raise
             except Exception as exc:
                 logger.warning("2D tactical replay rendering skipped (%s)", exc)
         telemetry = PhysicalTelemetrySummary(

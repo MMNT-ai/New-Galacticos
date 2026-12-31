@@ -1,64 +1,17 @@
-"""Ball trajectory cleaning, uncalibrated chunk event extraction & multi-chunk aggregation."""
+"""Ball trajectory cleaning, uncalibrated/global event extraction & multi-chunk aggregation."""
 
 from __future__ import annotations
 
-import gc
-import json
 import logging
 import math
-import shutil
-import subprocess
-import sys
-import threading
-import uuid
-from datetime import datetime, timezone
-from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any, Optional
 
-import cv2
 import numpy as np
 import pandas as pd
 
-from backend.app.core.config import settings
-from backend.app.schemas.api import (
-    FeatureFieldProvenance, FullPlayerReport, PhysicalTelemetrySummary, PlayerSummary,
-    PositionML, TrackCandidate, VideoEventEvidence, VideoJobStatus, VideoReportResponse,
-)
-from modules.cv.services.detector_ab import DetectorKind, create_detector
-from modules.cv.services.hardware_profile import CVExecutionPlan, HardwareManager, HardwareProfileMode
-from backend.app.services.ml_service import MLScoutingService
-from modules.cv.services.pitch_calib import AutoPitchCalibrator, compute_chunk_metric_kinematics
-from modules.cv.services.reid import (
-    SigLIPAnchorEmbedder, TargetAnchorGallery, _sample_torso_lab, _select_best_reid_candidate,
-    _tracklet_summary, _zone_hsv_hist, estimate_pitch_cmc, extract_reid_descriptor,
-    get_shared_siglip, merge_reid_ema, reid_similarity, seed_gallery_from_preview,
-    stitch_and_verify_chunk_tracks, warp_bytetrack_state,
-)
-
-if str(settings.pitch_replay_dir / "src") not in sys.path:
-    sys.path.insert(0, str(settings.pitch_replay_dir / "src"))
-if str(settings.pitch_replay_dir) not in sys.path:
-    sys.path.insert(0, str(settings.pitch_replay_dir))
-if str(settings.ml_dir) not in sys.path:
-    sys.path.insert(0, str(settings.ml_dir))
-
-from pitch_replay.extract.calibration import KeyframeFlowMapper, grass_mask, load_calibration  # noqa: E402
-from pitch_replay.extract.detect import DET_COLUMNS, RFDetrDetector  # noqa: E402
-from pitch_replay.extract.homography import project  # noqa: E402
-from pitch_replay.extract.pipeline import ExtractConfig, run_extract  # noqa: E402
-from pitch_replay.extract.shots import find_segments  # noqa: E402
-from pitch_replay.extract.teams import assign_roles, track_colours  # noqa: E402
-from pitch_replay.extract.track import track_people  # noqa: E402
-from pitch_replay.extract.video import VideoReader  # noqa: E402
-from pitch_replay.stats import attack_directions, possession, smoothed_speed, sprints, track_kinematics  # noqa: E402
-from pitch_replay.tracking import Segment  # noqa: E402
-from scouting_features.contracts import ML_INPUT_COLUMNS_41, BallProximityWindow, PlayerMetadataInput, RawMatchEvents  # noqa: E402
-from scouting_features.feature_builder import build_player_feature_vector  # noqa: E402
-from scouting_features.tracking_events import extract_events_from_clip  # noqa: E402
-from scouting_features.vlm_enricher import enrich_events_with_vlm  # noqa: E402
-from src.preprocessing import INPUT_COLS_41  # noqa: E402
-
-from .config import _CV_IMPORT_ERROR, sv
+from modules.cv.services.tactical_analytics import infer_attack_directions_robust
+from pitch_replay.extract.homography import project
+from scouting_features.contracts import BallProximityWindow, RawMatchEvents
 
 logger = logging.getLogger(__name__)
 
@@ -843,13 +796,8 @@ def _extract_uncalibrated_chunk_events(
     calibrated_shot_done = False
     dirs: dict[str, int] = {}
     if len(ball_m) >= 5 and pitch_df is not None and not pitch_df.empty:
-        # Infer attacking direction per team from mean team X (defending side -> opposite goal)
-        team_mean_x: dict[str, list[float]] = {}
-        for _, prow in pitch_df.iterrows():
-            tm = team_map.get(int(prow.track_id), "home")
-            team_mean_x.setdefault(tm, []).append(float(prow.x))
-        for tm, xs in team_mean_x.items():
-            dirs[tm] = 1 if float(np.mean(xs)) < 0.0 else -1
+        # Infer attacking direction per team prioritizing Goalkeeper anchors (resists high-press inversions)
+        dirs = infer_attack_directions_robust(pitch_df, team_map)
 
         owner_by_f = {f_o: (pid_o, tm_o) for f_o, pid_o, tm_o, _ in owners}
         bm_frames = sorted(ball_m.keys())
@@ -1224,13 +1172,8 @@ def extract_pass_chains(
         else:
             merged.append(cr)
 
-    # Infer attack direction per team (+1 -> +X, -1 -> -X)
-    atk_dir: dict[str, int] = {"home": 1, "away": -1}
-    h_xs = [float(r.x) for r in pitch_df.itertuples(index=False) if team_map.get(int(r.track_id)) == "home"]
-    a_xs = [float(r.x) for r in pitch_df.itertuples(index=False) if team_map.get(int(r.track_id)) == "away"]
-    if h_xs and a_xs:
-        atk_dir["home"] = 1 if float(np.mean(h_xs)) <= float(np.mean(a_xs)) else -1
-        atk_dir["away"] = -atk_dir["home"]
+    # Infer attacking direction per team prioritizing Goalkeeper anchors (+1 -> +X, -1 -> -X)
+    atk_dir: dict[str, int] = infer_attack_directions_robust(pitch_df, team_map)
 
     # Helper: detect fast ball strike toward goal after a run ends (shot segment)
     bm_sorted = sorted(ball_m.keys())
@@ -1361,3 +1304,299 @@ def extract_pass_chains(
         ch["chain_id"] = idx_c + 1
 
     return chains, owner_by_f
+
+
+def extract_global_player_events(
+    *,
+    combined_tracks: pd.DataFrame,
+    combined_pitch: Optional[pd.DataFrame],
+    ball_px: dict[int, tuple[float, float]],
+    ball_m: dict[int, tuple[float, float]],
+    ball_state: dict[int, str],
+    team_map: dict[int, str],
+    target_track_id: int,
+    fps: float,
+    eff_fps: float,
+    duration_sec: float,
+) -> tuple[Optional[RawMatchEvents], list[BallProximityWindow]]:
+    """Extract target player events across the ENTIRE stitched timeline (zero chunk-boundary drops)."""
+    if combined_tracks is None or combined_tracks.empty:
+        return None, []
+    t_rows = combined_tracks[combined_tracks["track_id"] == int(target_track_id)].sort_values("frame")
+    if t_rows.empty:
+        return None, []
+
+    eff_tid = int(target_track_id)
+    target_team = team_map.get(eff_tid, "home")
+    obs_cnt = len(t_rows)
+    active_minutes = max(1e-3, float(obs_cnt) / max(0.5, eff_fps) / 60.0)
+    med_h_px = float((combined_tracks["y2"] - combined_tracks["y1"]).median()) if not combined_tracks.empty else 60.0
+    prox_thresh_px = max(35.0, 2.0 * med_h_px)
+
+    pitch_df = combined_pitch if (combined_pitch is not None and not combined_pitch.empty) else None
+    pitch_by_f = {int(f): g for f, g in pitch_df.groupby("frame")} if pitch_df is not None else {}
+    tracks_by_f = {int(f): g for f, g in combined_tracks.groupby("frame")}
+
+    # 1. Raw closest outfield player per frame (prefer calibrated pitch metres)
+    raw_owners: list[tuple[int, int, str, float, bool]] = []
+    for f, (bx, by) in sorted(ball_px.items()):
+        bm = ball_m.get(f)
+        pgrp = pitch_by_f.get(f)
+        if bm is not None and pgrp is not None and not pgrp.empty:
+            dm = np.hypot(pgrp["x"].to_numpy(dtype=float) - bm[0], pgrp["y"].to_numpy(dtype=float) - bm[1])
+            im_i = int(np.argmin(dm))
+            if dm[im_i] <= 2.2:
+                oid = int(pgrp["track_id"].iloc[im_i])
+                if team_map.get(oid) != "referee":
+                    raw_owners.append((f, oid, team_map.get(oid, "home"), float(dm[im_i]), True))
+            continue
+        grp = tracks_by_f.get(f)
+        if grp is None or grp.empty:
+            continue
+        cx = ((grp["x1"] + grp["x2"]) * 0.5).to_numpy(dtype=float)
+        cy = grp["y2"].to_numpy(dtype=float)
+        d = np.hypot(cx - bx, cy - by)
+        i_min = int(np.argmin(d))
+        if d[i_min] <= prox_thresh_px:
+            oid = int(grp["track_id"].iloc[i_min])
+            if team_map.get(oid) != "referee":
+                raw_owners.append((f, oid, team_map.get(oid, "home"), float(d[i_min]), False))
+
+    def _ball_vel_vector(f_ref: int, direction: int, use_metric: bool) -> Optional[tuple[float, float]]:
+        src = ball_m if (use_metric and len(ball_m) >= 4) else ball_px
+        step_min = max(1, int(round(fps * 0.06)))
+        step_max = max(3, int(round(fps * 0.28)))
+        p0 = src.get(f_ref)
+        if p0 is None:
+            near_f = min(src.keys(), key=lambda k: abs(k - f_ref), default=None)
+            if near_f is None or abs(near_f - f_ref) > 3:
+                return None
+            f_ref = near_f
+            p0 = src[near_f]
+        cands = [k for k in src.keys() if (step_min <= (k - f_ref) * direction <= step_max)]
+        if not cands:
+            return None
+        f_other = min(cands, key=lambda k: abs(abs(k - f_ref) - max(2, int(round(fps * 0.14)))))
+        p1 = src[f_other]
+        dt_v = abs(f_other - f_ref) / max(1.0, fps)
+        if dt_v <= 1e-3:
+            return None
+        return ((p1[0] - p0[0]) / dt_v, (p1[1] - p0[1]) / dt_v) if direction > 0 else ((p0[0] - p1[0]) / dt_v, (p0[1] - p1[1]) / dt_v)
+
+    cand_runs: list[list[tuple[int, int, str, float, bool]]] = []
+    for item in raw_owners:
+        if cand_runs and item[1] == cand_runs[-1][-1][1] and ((item[0] - cand_runs[-1][-1][0]) / max(1.0, fps)) <= 0.35:
+            cand_runs[-1].append(item)
+        else:
+            cand_runs.append([item])
+
+    owners: list[tuple[int, int, str, float]] = []
+    min_dwell_s = 0.24
+    min_dwell_frames = max(3, int(round(min_dwell_s * eff_fps)))
+    for run in cand_runs:
+        f_s, f_e = run[0][0], run[-1][0]
+        dur_s = (f_e - f_s) / max(1.0, fps)
+        min_d = min(r[3] for r in run)
+        use_m = any(r[4] for r in run)
+        has_occ = any(ball_state.get(r[0]) == "occluded_carrier" for r in run)
+        confirmed = False
+        if has_occ:
+            confirmed = True
+        elif len(run) >= min_dwell_frames and dur_s >= min_dwell_s:
+            if use_m and f_s in ball_m and f_e in ball_m and f_s in pitch_by_f and f_e in pitch_by_f:
+                ps_p = pitch_by_f[f_s][pitch_by_f[f_s].track_id == run[0][1]]
+                pe_p = pitch_by_f[f_e][pitch_by_f[f_e].track_id == run[0][1]]
+                if not ps_p.empty and not pe_p.empty:
+                    rel_spd = math.hypot(
+                        (ball_m[f_e][0] - ball_m[f_s][0] - (float(pe_p.x.iloc[0]) - float(ps_p.x.iloc[0]))) / max(1e-3, dur_s),
+                        (ball_m[f_e][1] - ball_m[f_s][1] - (float(pe_p.y.iloc[0]) - float(ps_p.y.iloc[0]))) / max(1e-3, dur_s),
+                    )
+                    if rel_spd <= 4.5 or min_d <= 1.2:
+                        confirmed = True
+                else:
+                    confirmed = True
+            else:
+                confirmed = True
+        if not confirmed and min_d <= (1.35 if use_m else max(22.0, 1.15 * med_h_px)):
+            v_in = _ball_vel_vector(f_s, -1, use_m)
+            v_out = _ball_vel_vector(f_e, +1, use_m)
+            if v_in is not None and v_out is not None:
+                s_in, s_out = math.hypot(*v_in), math.hypot(*v_out)
+                if max(s_in, s_out) >= (1.5 if use_m else 0.9 * med_h_px):
+                    cos_a = (v_in[0] * v_out[0] + v_in[1] * v_out[1]) / max(1e-6, s_in * s_out)
+                    ang_deg = math.degrees(math.acos(max(-1.0, min(1.0, cos_a))))
+                    spd_diff = abs(s_out - s_in)
+                    if ang_deg >= 25.0 or (spd_diff >= (3.0 if use_m else 2.2 * med_h_px) and (spd_diff / max(1e-3, max(s_in, s_out))) >= 0.40):
+                        confirmed = True
+        if confirmed:
+            for r in run:
+                owners.append((r[0], r[1], r[2], r[3]))
+
+    for idx_o in range(1, len(owners) - 1):
+        if owners[idx_o - 1][1] == owners[idx_o + 1][1] and owners[idx_o][1] != owners[idx_o - 1][1]:
+            if ((owners[idx_o + 1][0] - owners[idx_o - 1][0]) / max(1.0, fps)) <= 0.35:
+                owners[idx_o] = (owners[idx_o][0], owners[idx_o - 1][1], owners[idx_o - 1][2], owners[idx_o][3])
+
+    passes_total = passes_key = team_passes = shots_total = shots_on = team_shots = 0
+    dribbles_attempts = dribbles_success = tackles_total = interceptions = duels_total = duels_won = 0
+    pass_events: list[tuple[int, int, int]] = []
+    shot_frames: list[int] = []
+
+    dirs = infer_attack_directions_robust(pitch_df, team_map) if pitch_df is not None else {"home": 1, "away": -1}
+    if len(ball_m) >= 5 and pitch_df is not None:
+        owner_by_f = {f_o: (pid_o, tm_o) for f_o, pid_o, tm_o, _ in owners}
+        bm_frames = sorted(ball_m.keys())
+        last_shot_t = -999.0
+        for idx_b in range(len(bm_frames) - 1):
+            f0, f1 = bm_frames[idx_b], bm_frames[idx_b + 1]
+            dt = (f1 - f0) / max(1.0, fps)
+            if dt <= 0.0 or dt > 0.35:
+                continue
+            bx0, by0 = ball_m[f0]
+            bx1, by1 = ball_m[f1]
+            vx, vy = (bx1 - bx0) / dt, (by1 - by0) / dt
+            if math.hypot(vx, vy) < 14.0 or (f0 / max(1.0, fps) - last_shot_t) < 2.0:
+                continue
+            shooter_id, shooter_tm = None, None
+            for back in range(0, max(2, int(round(fps * 0.25))) + 1):
+                if (f0 - back) in owner_by_f:
+                    shooter_id, shooter_tm = owner_by_f[f0 - back]
+                    break
+            if shooter_id is None or shooter_tm is None:
+                continue
+            sign = dirs.get(shooter_tm, 1 if vx >= 0 else -1)
+            if sign * vx <= 2.5 or sign * bx0 < 12.0:
+                continue
+            t_goal = (sign * 52.5 - bx0) / vx
+            if t_goal <= 0.0:
+                continue
+            y_goal = abs(by0 + vy * t_goal)
+            if y_goal <= 11.5:
+                if shooter_tm == target_team:
+                    team_shots += 1
+                if shooter_id == eff_tid:
+                    shots_total += 1
+                    if y_goal <= 3.66:
+                        shots_on += 1
+                    shot_frames.append(f0)
+                last_shot_t = f0 / max(1.0, fps)
+
+    for i in range(1, len(owners)):
+        f0, pid0, tm0, _ = owners[i - 1]
+        f1, pid1, tm1, _ = owners[i]
+        if (f1 - f0) / max(1.0, fps) > 4.0 or pid0 == pid1:
+            continue
+        if tm0 == tm1:
+            if tm0 == target_team:
+                team_passes += 1
+                if pid0 == eff_tid:
+                    passes_total += 1
+                    pass_events.append((f0, f1, pid1))
+        else:
+            if pid1 == eff_tid:
+                duels_total += 1
+                duels_won += 1
+                if (f1 - f0) / max(1.0, fps) <= 0.45:
+                    tackles_total += 1
+                else:
+                    interceptions += 1
+            elif pid0 == eff_tid:
+                duels_total += 1
+
+    # Dribbles vs actual opponents on global timeline
+    target_runs: list[tuple[int, int]] = []
+    rs_cur: Optional[int] = None
+    last_f: Optional[int] = None
+    for f, oid, _, _ in owners:
+        if oid == eff_tid:
+            if rs_cur is None:
+                rs_cur = f
+            last_f = f
+        elif rs_cur is not None and last_f is not None:
+            target_runs.append((rs_cur, last_f))
+            rs_cur = None
+    if rs_cur is not None and last_f is not None:
+        target_runs.append((rs_cur, last_f))
+
+    for rs, re in target_runs:
+        dur = (re - rs) / max(1.0, fps)
+        next_own = next(((fn, pidn, tmn) for fn, pidn, tmn, _ in owners if fn > re), None)
+        dispossessed = bool(next_own is not None and next_own[1] != eff_tid and next_own[2] != target_team and ((next_own[0] - re) / max(1.0, fps)) <= 0.45)
+        pgrp_s = pitch_by_f.get(rs)
+        pgrp_e = pitch_by_f.get(re)
+        if pgrp_s is not None and pgrp_e is not None and dur >= 0.45:
+            ts_m = pgrp_s[pgrp_s.track_id == eff_tid]
+            te_m = pgrp_e[pgrp_e.track_id == eff_tid]
+            if not ts_m.empty and not te_m.empty:
+                disp_m = math.hypot(float(te_m.x.iloc[0] - ts_m.x.iloc[0]), float(te_m.y.iloc[0] - ts_m.y.iloc[0]))
+                opp_m = pgrp_e[(pgrp_e.track_id != eff_tid) & (pgrp_e.track_id.map(lambda tid: team_map.get(int(tid), target_team) != target_team))]
+                if not opp_m.empty:
+                    min_opp = float(np.min(np.hypot(opp_m["x"].to_numpy(dtype=float) - float(te_m.x.iloc[0]), opp_m["y"].to_numpy(dtype=float) - float(te_m.y.iloc[0]))))
+                    if min_opp <= 2.5 and disp_m >= 2.0:
+                        dribbles_attempts += 1
+                        if not dispossessed:
+                            dribbles_success += 1
+                    elif dispossessed and min_opp <= 2.5:
+                        dribbles_attempts += 1
+
+    atk_sign = dirs.get(target_team, 1)
+    for pf, rf, recv_id in pass_events:
+        followed_by_shot = any(0.0 < ((sf - pf) / max(1.0, fps)) <= 4.0 for sf in shot_frames)
+        in_opp_box = False
+        if not followed_by_shot and rf in pitch_by_f:
+            rm = pitch_by_f[rf][pitch_by_f[rf].track_id == recv_id]
+            if not rm.empty and (atk_sign * float(rm.x.iloc[0])) >= 36.0 and abs(float(rm.y.iloc[0])) <= 20.16:
+                in_opp_box = True
+        if followed_by_shot or in_opp_box:
+            passes_key += 1
+
+    near_list: list[tuple[int, float, float]] = []
+    for r in t_rows.itertuples(index=False):
+        fr = int(r.frame)
+        bm = ball_m.get(fr)
+        pgrp = pitch_by_f.get(fr)
+        if bm is not None and pgrp is not None:
+            tm_r = pgrp[pgrp.track_id == eff_tid]
+            if not tm_r.empty:
+                d_m = math.hypot(float(tm_r.x.iloc[0]) - bm[0], float(tm_r.y.iloc[0]) - bm[1])
+                if d_m <= 3.5:
+                    near_list.append((fr, float(fr / max(1.0, fps)), d_m))
+                continue
+        bxy = ball_px.get(fr)
+        if bxy is not None:
+            d_px = math.hypot(float((r.x1 + r.x2) * 0.5) - bxy[0], float(r.y2) - bxy[1])
+            if d_px <= prox_thresh_px * 1.4:
+                near_list.append((fr, float(fr / max(1.0, fps)), d_px / max(med_h_px, 1.0) * 1.78))
+
+    windows: list[BallProximityWindow] = []
+    if near_list:
+        st_f, st_t, min_d, trig_f = near_list[0][0], near_list[0][1], near_list[0][2], near_list[0][0]
+        en_t = st_t
+        for f, t, d in near_list[1:]:
+            if (t - en_t) <= 1.2:
+                en_t = t
+                if d < min_d:
+                    min_d, trig_f = d, f
+            else:
+                windows.append(BallProximityWindow(start_sec=round(max(0.0, st_t - 0.8), 2), end_sec=round(min(duration_sec, en_t + 0.8), 2), min_distance_m=round(min_d, 2), trigger_frame=trig_f))
+                st_f, st_t, en_t, min_d, trig_f = f, t, t, d, f
+        windows.append(BallProximityWindow(start_sec=round(max(0.0, st_t - 0.8), 2), end_sec=round(min(duration_sec, en_t + 0.8), 2), min_distance_m=round(min_d, 2), trigger_frame=trig_f))
+
+    return (
+        RawMatchEvents(
+            minutes_played=round(active_minutes, 6),
+            passes_total=passes_total,
+            passes_key=passes_key,
+            shots_total=shots_total,
+            shots_on=shots_on,
+            team_shots=max(team_shots, shots_total),
+            team_passes=max(team_passes, passes_total),
+            dribbles_attempts=dribbles_attempts,
+            dribbles_success=dribbles_success,
+            tackles_total=tackles_total,
+            tackles_interceptions=interceptions,
+            duels_total=duels_total,
+            duels_won=duels_won,
+        ),
+        windows,
+    )

@@ -12,7 +12,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
-from threading import RLock
+from threading import Event, RLock
 from typing import Any, BinaryIO, Callable, Optional
 
 from backend.app.core.config import settings
@@ -26,6 +26,7 @@ from backend.app.schemas.api import (
 )
 from backend.app.services.cv_service import (
     ALLOWED_VIDEO_EXTS,
+    JobCancelledError,
     generate_preview_for_job,
     run_full_video_analysis,
     validate_video_file,
@@ -89,6 +90,7 @@ class VideoJobManager:
         self.jobs_dir.mkdir(parents=True, exist_ok=True)
         self._lock = RLock()
         self._status_cache: dict[str, VideoJobStatus] = {}
+        self._cancel_events: dict[str, Event] = {}
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="cv-worker")
         self._recover_interrupted_jobs()
 
@@ -296,16 +298,52 @@ class VideoJobManager:
         self._executor.submit(self._run_preview_worker, job_id)
         return status
 
+    def _get_cancel_event(self, job_id: str) -> Event:
+        with self._lock:
+            ev = self._cancel_events.get(job_id)
+            if ev is None:
+                ev = Event()
+                self._cancel_events[job_id] = ev
+            return ev
+
+    def cancel_job(self, job_id: str) -> VideoJobStatus:
+        """Request cooperative cancellation of a queued, previewing, awaiting, or running CV job."""
+        jdir, status, internal = self._load_job_record(job_id)
+        if status.status in ("completed", "failed", "cancelled"):
+            return status
+        ev = self._get_cancel_event(job_id)
+        ev.set()
+        if status.status in ("queued", "awaiting_track_selection"):
+            status.status = "cancelled"
+            status.current_stage = "cancelled"
+            status.message = "Job cancelled by user before full execution."
+            status.updated_at_utc = _utc_now()
+            self._save_job(jdir, status, internal)
+        else:
+            status.message = "Cancellation requested — stopping cleanly at next safe checkpoint..."
+            status.updated_at_utc = _utc_now()
+            self._save_job(jdir, status, internal)
+        return status
+
     def _run_preview_worker(self, job_id: str) -> None:
+        cancel_ev = self._get_cancel_event(job_id)
         try:
             jdir, status, internal = self._load_job_record(job_id)
+            if cancel_ev.is_set() or status.status == "cancelled":
+                raise JobCancelledError("Cancelled before preview started.")
             status.status = "preparing_preview"
             status.updated_at_utc = _utc_now()
             self._save_job(jdir, status, internal)
 
             candidates, frame_urls, prev_mp4_url, meta = generate_preview_for_job(
-                Path(internal["video_path"]), jdir, job_id, progress_cb=self._make_progress_cb(jdir, status, internal)
+                Path(internal["video_path"]),
+                jdir,
+                job_id,
+                progress_cb=self._make_progress_cb(jdir, status, internal),
+                cancel_event=cancel_ev,
             )
+            if cancel_ev.is_set():
+                raise JobCancelledError("Cancelled during preview.")
             status.status = "awaiting_track_selection"
             status.current_stage = "target_track_selection"
             status.stage_index = 3
@@ -319,6 +357,16 @@ class VideoJobManager:
             status.n_frames = int(meta["n_frames"])
             status.updated_at_utc = _utc_now()
             self._save_job(jdir, status, internal)
+        except JobCancelledError:
+            try:
+                jdir, status, internal = self._load_job_record(job_id)
+                status.status = "cancelled"
+                status.current_stage = "cancelled"
+                status.message = "Preview cancelled cleanly by user."
+                status.updated_at_utc = _utc_now()
+                self._save_job(jdir, status, internal)
+            except Exception:
+                pass
         except Exception as exc:
             logger.exception("Preview job %s failed", job_id)
             try:
@@ -352,8 +400,11 @@ class VideoJobManager:
         return status
 
     def _run_full_worker(self, job_id: str) -> None:
+        cancel_ev = self._get_cancel_event(job_id)
         try:
             jdir, status, internal = self._load_job_record(job_id)
+            if cancel_ev.is_set() or status.status == "cancelled":
+                raise JobCancelledError("Cancelled before full analysis started.")
 
             cal_path = Path(internal["calibration_path"]) if internal.get("calibration_path") else None
             report = run_full_video_analysis(
@@ -371,6 +422,7 @@ class VideoJobManager:
                 calibration_path=cal_path,
                 ml_service=self.ml_service,
                 progress_cb=self._make_progress_cb(jdir, status, internal),
+                cancel_event=cancel_ev,
             )
             status.status = "completed"
             status.current_stage = "completed"
@@ -380,6 +432,16 @@ class VideoJobManager:
             status.message = "Completed video tracking, event bridging, and 3-model ML inference."
             status.updated_at_utc = _utc_now()
             self._save_job(jdir, status, internal)
+        except JobCancelledError:
+            try:
+                jdir, status, internal = self._load_job_record(job_id)
+                status.status = "cancelled"
+                status.current_stage = "cancelled"
+                status.message = "Video analysis cancelled cleanly by user."
+                status.updated_at_utc = _utc_now()
+                self._save_job(jdir, status, internal)
+            except Exception:
+                pass
         except Exception as exc:
             logger.exception("Full CV analysis %s failed", job_id)
             try:
